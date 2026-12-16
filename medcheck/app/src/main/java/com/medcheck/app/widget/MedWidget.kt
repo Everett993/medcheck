@@ -105,9 +105,9 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
     val amber = ColorProvider(android.graphics.Color.parseColor("#FFD54F"))
 
     val click = if (state.isDone) {
-        actionRunCallback<UndoCallback>(actionParametersOf(ActionParameters.Key<String>(SLOT_ID_KEY) to state.slot.id))
+        actionRunCallback<UndoCallback>(actionParametersOf(SLOT_ID_KEY to state.slot.id))
     } else {
-        actionRunCallback<CheckInCallback>(actionParametersOf(ActionParameters.Key<String>(SLOT_ID_KEY) to state.slot.id))
+        actionRunCallback<CheckInCallback>(actionParametersOf(SLOT_ID_KEY to state.slot.id))
     }
 
     val bgColor = when {
