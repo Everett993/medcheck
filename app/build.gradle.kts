@@ -51,6 +51,11 @@ android {
     }
 }
 
+// 强制所有任务不使用构建缓存，避免 CI 恢复旧的乱码编译产物
+tasks.configureEach {
+    outputs.cacheIf { false }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
