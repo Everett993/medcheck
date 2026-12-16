@@ -1,5 +1,7 @@
 package com.medcheck.app.ui
 
+// fix-乱码: 新增注释以失效 Gradle 构建缓存，强制 UTF-8 重新编译中文界面文案
+
 import android.app.TimePickerDialog
 import android.content.Context
 import android.os.Build
