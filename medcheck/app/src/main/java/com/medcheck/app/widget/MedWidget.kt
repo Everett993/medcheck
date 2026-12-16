@@ -1,0 +1,172 @@
+package com.medcheck.app.widget
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.width
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+import com.medcheck.app.data.MedRepository
+import com.medcheck.app.data.TimeLogic
+
+/**
+ * 桌面小组件：直接显示今天每个时段的状态，点一下就能打卡 / 撤销，不用打开 App。
+ * 每次刷新（到点、打卡、设置变更）都从 [MedRepository] 重新读取当前数据并渲染。
+ */
+class MedWidget : GlanceAppWidget() {
+
+    override val sizeMode: SizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val data = MedRepository.load(context)
+        // provideContent 的 lambda 会在数据变化时重新组合，这里用 remember 保证只读一次
+        provideContent {
+            val states = remember { TimeLogic.todayStates(data) }
+            WidgetContent(states, data.medicines.associate { it.id to it.name })
+        }
+    }
+}
+
+@Composable
+private fun WidgetContent(states: List<com.medcheck.app.data.SlotDayState>, medNames: Map<String, String>) {
+    val fg = ColorProvider.constant(android.graphics.Color.WHITE)
+    val muted = ColorProvider.constant(android.graphics.Color.parseColor("#B3FFFFFF"))
+    val bg = ColorProvider.constant(android.graphics.Color.parseColor("#CC1F3B33"))
+
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(bg)
+            .cornerRadius(20.dp)
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "药记",
+                style = TextStyle(color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            )
+            Spacer(GlanceModifier.width(8.dp))
+            val done = states.count { it.isDone }
+            Text(
+                text = "今日 $done/${states.size}",
+                style = TextStyle(color = muted, fontSize = 12.sp)
+            )
+        }
+        Spacer(GlanceModifier.height(6.dp))
+        if (states.isEmpty()) {
+            Text(text = "还没有设置时段，打开 App 添加", style = TextStyle(color = muted, fontSize = 12.sp))
+        } else {
+            states.take(4).forEach { state ->
+                SlotRow(state, medNames)
+                Spacer(GlanceModifier.height(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<String, String>) {
+    val rec = state.checkIn
+    val medText = rec?.medName ?: state.slot.defaultMedId?.let { medNames[it] } ?: "未绑定药品"
+    val fg = ColorProvider.constant(android.graphics.Color.WHITE)
+    val muted = ColorProvider.constant(android.graphics.Color.parseColor("#B3FFFFFF"))
+    val green = ColorProvider.constant(android.graphics.Color.parseColor("#7CE0B9"))
+    val amber = ColorProvider.constant(android.graphics.Color.parseColor("#FFD54F"))
+
+    val click = if (state.isDone) {
+        actionRunCallback<UndoCallback>(ActionParameters.key(SLOT_ID_KEY).to(state.slot.id))
+    } else {
+        actionRunCallback<CheckInCallback>(ActionParameters.key(SLOT_ID_KEY).to(state.slot.id))
+    }
+
+    Row(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(ColorProvider.constant(android.graphics.Color.parseColor("#33FFFFFF")))
+            .cornerRadius(10.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .clickable(click),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = state.slot.name,
+                    style = TextStyle(color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                )
+                Spacer(GlanceModifier.width(6.dp))
+                Text(
+                    text = TimeLogic.fmtMin(state.slot.startMin) + "–" + TimeLogic.fmtMin(state.slot.endMin),
+                    style = TextStyle(color = muted, fontSize = 11.sp)
+                )
+            }
+            Text(text = medText, style = TextStyle(color = muted, fontSize = 11.sp))
+        }
+        Text(
+            text = when {
+                state.isDone -> "✓ " + (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
+                state.isOverdue -> "超时"
+                else -> "打卡"
+            },
+            style = TextStyle(
+                color = when {
+                    state.isDone -> green
+                    state.isOverdue -> amber
+                    else -> fg
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+        )
+    }
+}
+
+private val SLOT_ID_KEY = ActionParameters.Key<String>("slot_id")
+
+class CheckInCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val slotId = parameters[SLOT_ID_KEY] ?: return
+        WidgetUpdater.checkIn(context, slotId)
+    }
+}
+
+class UndoCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val slotId = parameters[SLOT_ID_KEY] ?: return
+        WidgetUpdater.undo(context, slotId)
+    }
+}
+
+class MedWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = MedWidget()
+}

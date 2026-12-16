@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">药记</string>
+    <string name="widget_label">药记 · 打卡小组件</string>
+    <string name="widget_desc">在桌面直接查看并打卡，无需打开 App</string>
+    <string name="widget_empty">今天没有要吃的药</string>
+    <string name="widget_add">点击添加药品</string>
+    <string name="widget_done">已打卡</string>
+    <string name="widget_undo">撤销</string>
+    <string name="widget_status_done">今日已完成</string>
+    <string name="widget_status_pending">共 %1$d 项，已完成 %2$d 项</string>
+    <string name="notif_channel_name">吃药提醒</string>
+    <string name="notif_channel_desc">按时提醒吃药打针，可直接在通知栏打卡</string>
+    <string name="notif_channel_done_name">打卡回执</string>
+    <string name="notif_channel_done_desc">打卡后的“已打卡 / 撤销”提示</string>
+    <string name="notif_dose_title">该吃药了：%1$s</string>
+    <string name="notif_dose_text">%1$s · %2$s · %3$s</string>
+    <string name="notif_dose_text_plain">%1$s · %2$s</string>
+    <string name="notif_checkin">打卡</string>
+    <string name="notif_done_title">已打卡：%1$s</string>
+    <string name="notif_done_text">%1$s</string>
+    <string name="notif_undo">撤销</string>
+    <string name="overdue_min">已超时 %1$d 分钟</string>
+    <string name="overdue_hour">已超时 %1$d 小时 %2$d 分钟</string>
+</resources>
