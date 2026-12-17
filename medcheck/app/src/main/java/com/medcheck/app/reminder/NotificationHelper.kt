@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.medcheck.app.MainActivity
 import com.medcheck.app.R
+import com.medcheck.app.fullScreenCheckInIntent
 import com.medcheck.app.data.CheckIn
 import com.medcheck.app.data.DoseSlot
 import com.medcheck.app.data.MedRepository
@@ -127,7 +128,6 @@ object NotificationHelper {
             app, slot.id.hashCode(), Intent(app, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val builder = NotificationCompat.Builder(app, CHANNEL_REMIND)
             .setSmallIcon(R.drawable.ic_widget_pill)
             .setContentTitle(title)
@@ -140,6 +140,11 @@ object NotificationHelper {
             .setOngoing(true)
             .setContentIntent(contentPi)
             .addAction(0, app.getString(R.string.notif_checkin), checkInPi)
+
+        // 锁屏全屏打卡：手机锁屏时到点直接弹出打卡界面，不解锁就能点（解锁状态则由系统降级为普通通知）
+        if (data.fullScreenCheckIn) {
+            builder.setFullScreenIntent(fullScreenPendingIntent(app, slot.id, state.date, med?.id), true)
+        }
 
         val nm = NotificationManagerCompat.from(app)
         val id = notificationIdFor(slot.id, state.date)
@@ -204,6 +209,15 @@ object NotificationHelper {
         }
         val code = (action + slotId + date).hashCode()
         return PendingIntent.getBroadcast(
+            context, code, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun fullScreenPendingIntent(context: Context, slotId: String, date: String, medId: String?): PendingIntent {
+        val intent = fullScreenCheckInIntent(context, slotId, date, medId)
+        val code = ("fullscreen" + slotId + date).hashCode()
+        return PendingIntent.getActivity(
             context, code, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

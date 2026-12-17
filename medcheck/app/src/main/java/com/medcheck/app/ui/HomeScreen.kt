@@ -570,6 +570,15 @@ private fun SettingsTab(data: AppData) {
                         NotificationHelper.ensureChannels(context)
                     }
                 )
+                SwitchSetting(
+                    title = "锁屏全屏打卡",
+                    desc = "锁屏时到点直接弹出打卡界面，不解锁就能点；Android 14+ 需授予\"闹钟和提醒\"权限",
+                    checked = data.fullScreenCheckIn,
+                    onChange = { v ->
+                        MedRepository.updateSettings(context) { it.copy(fullScreenCheckIn = v) }
+                        afterChange(context)
+                    }
+                )
             }
         }
 

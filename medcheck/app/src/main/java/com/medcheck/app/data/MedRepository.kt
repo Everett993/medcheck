@@ -23,7 +23,9 @@ data class AppData(
     val vibrate: Boolean = true,
     val sound: Boolean = false,
     val useAlarmClock: Boolean = false,
-    val reminderAtStart: Boolean = true
+    val reminderAtStart: Boolean = true,
+    /** 锁屏时是否全屏弹出打卡界面（Android 14+ 需授予"闹钟和提醒"特殊权限） */
+    val fullScreenCheckIn: Boolean = true
 ) {
     companion object {
         fun defaultSlots(): List<DoseSlot> = listOf(
