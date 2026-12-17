@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.medcheck.app.data.AppData
 import com.medcheck.app.data.CheckIn
 import com.medcheck.app.data.DoseSlot
+import com.medcheck.app.data.EvidenceKind
 import com.medcheck.app.data.MedKind
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.SlotDayState
@@ -219,6 +220,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
     val slot = state.slot
     val med = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
     val rec = state.checkIn
+    var showEvidenceDialog by remember { mutableStateOf(false) }
 
     val container = when {
         state.isDone -> MaterialTheme.colorScheme.surfaceVariant
@@ -271,7 +273,8 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                         when {
                             state.isDone && rec != null ->
                                 "✓ 已打卡 ${TimeLogic.fmtTime(rec.doneAt)} · ${rec.medName}" +
-                                    if (rec.medDose.isBlank()) "" else " · ${rec.medDose}"
+                                    if (rec.medDose.isBlank()) "" else " · ${rec.medDose}" +
+                                    evidenceLabel(rec.evidenceKind)
                             state.isOverdue -> "已过时段，仍未打卡（会继续提醒）"
                             state.isDue -> "现在该" + if (med?.kind == MedKind.INJECTION) "打针" else "吃药" + "了"
                             else -> "还没到时间"
@@ -294,9 +297,13 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
             } else {
                 Button(
                     onClick = {
-                        val record = MedRepository.checkIn(context, state.date, slot, med)
-                        afterChange(context)
-                        NotificationHelper.showDoneReceipt(context, record)
+                        if (data.strongBinding) {
+                            showEvidenceDialog = true
+                        } else {
+                            val record = MedRepository.checkIn(context, state.date, slot, med)
+                            afterChange(context)
+                            NotificationHelper.showDoneReceipt(context, record)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -313,6 +320,23 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                 }
             }
         }
+    }
+
+    if (showEvidenceDialog) {
+        CheckInConfirmDialog(
+            slotName = slot.name,
+            retainDays = data.evidenceDays,
+            onDone = { kind, file ->
+                showEvidenceDialog = false
+                val record = MedRepository.checkIn(
+                    context, state.date, slot, med,
+                    evidenceKind = kind.name, evidenceFile = file
+                )
+                afterChange(context)
+                NotificationHelper.showDoneReceipt(context, record)
+            },
+            onDismiss = { showEvidenceDialog = false }
+        )
     }
 }
 
@@ -492,7 +516,7 @@ private fun HistoryTab(data: AppData) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("${r.slotName} · ${r.medName}", fontWeight = FontWeight.Medium)
+                        Text("${r.slotName} · ${r.medName}" + evidenceLabel(r.evidenceKind), fontWeight = FontWeight.Medium)
                         if (r.medDose.isNotBlank()) Text(r.medDose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(
@@ -609,6 +633,33 @@ private fun SettingsTab(data: AppData) {
                         MedRepository.updateSettings(context) { it.copy(voiceAnnouncement = v) }
                     }
                 )
+                SwitchSetting(
+                    title = "强绑定打卡（拍照或语音确认）",
+                    desc = "开启后打卡必须先拍照或按住说一句，确认真的吃药，防止吃完忘打卡或忘记吃没吃",
+                    checked = data.strongBinding,
+                    onChange = { v ->
+                        MedRepository.updateSettings(context) { it.copy(strongBinding = v) }
+                    }
+                )
+                if (data.strongBinding) {
+                    Text("佐证照片/录音保留：", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        listOf(1, 3, 7).forEach { days ->
+                            val selected = data.evidenceDays == days
+                            TextButton(onClick = {
+                                MedRepository.updateSettings(context) { it.copy(evidenceDays = days) }
+                            }) {
+                                Text(
+                                    if (days == 1) "1 天" else if (days == 3) "3 天" else "7 天",
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("（到期自动删除，打卡记录永久保留）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
 
@@ -852,6 +903,13 @@ private fun saveFamilySettings(context: Context, token: String, minutes: Int) {
     MedRepository.updateSettings(context) {
         it.copy(familyPushToken = token, familyUncheckinMinutes = minutes)
     }
+}
+
+/** 佐证方式的短标签（历史/打卡记录上显示） */
+private fun evidenceLabel(kind: String): String = when (kind) {
+    EvidenceKind.PHOTO.name -> " · 📷照片确认"
+    EvidenceKind.VOICE.name -> " · 🎤语音确认"
+    else -> ""
 }
 
 /** 一键把小组件固定到桌面（系统会弹出确认框；部分桌面不支持则无反应） */

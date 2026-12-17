@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import com.medcheck.app.reminder.EvidenceStore
 import java.util.UUID
 
 /**
@@ -33,7 +34,11 @@ data class AppData(
     /** 家人提醒用的推送令牌（PushPlus 微信推送） */
     val familyPushToken: String = "",
     /** 到点后超过多少分钟仍未打卡，就提醒家人（默认 30 分钟） */
-    val familyUncheckinMinutes: Int = 30
+    val familyUncheckinMinutes: Int = 30,
+    /** 强绑定打卡：开启后，打卡必须先做一件事——拍照或语音（确认真的吃药） */
+    val strongBinding: Boolean = false,
+    /** 佐证文件（照片/录音）保留天数，到期自动删除（默认 3 天） */
+    val evidenceDays: Int = 3
 ) {
     companion object {
         fun defaultSlots(): List<DoseSlot> = listOf(
@@ -73,6 +78,8 @@ object MedRepository {
             val loaded = if (raw.isNullOrBlank()) AppData() else runCatching { json.decodeFromString(AppData.serializer(), raw) }.getOrDefault(AppData())
             _data.value = loaded
             initialized = true
+            // 启动时顺带清理过期的佐证文件（照片/录音）
+            EvidenceStore.cleanup(context, loaded.evidenceDays)
         }
     }
 
@@ -145,7 +152,9 @@ object MedRepository {
         date: String,
         slot: DoseSlot,
         med: Medicine?,
-        note: String = ""
+        note: String = "",
+        evidenceKind: String = EvidenceKind.NONE.name,
+        evidenceFile: String = ""
     ): CheckIn {
         val d = load(context)
         val existing = d.records.firstOrNull { it.date == date && it.slotId == slot.id }
@@ -160,14 +169,22 @@ object MedRepository {
             medDose = med?.dose ?: "",
             medKind = med?.kind ?: MedKind.PILL,
             doneAt = System.currentTimeMillis(),
-            note = note
+            note = note,
+            evidenceKind = evidenceKind,
+            evidenceFile = evidenceFile,
+            evidenceAt = if (evidenceKind == EvidenceKind.NONE.name) 0 else System.currentTimeMillis()
         )
         save(context, d.copy(records = d.records + record))
+        EvidenceStore.cleanup(context, d.evidenceDays)
         return record
     }
 
     fun undoCheckIn(context: Context, date: String, slotId: String) {
         val d = load(context)
+        val rec = d.records.firstOrNull { it.date == date && it.slotId == slotId }
+        if (rec != null && rec.evidenceFile.isNotBlank()) {
+            EvidenceStore.delete(context, rec.evidenceFile)
+        }
         save(context, d.copy(records = d.records.filterNot { it.date == date && it.slotId == slotId }))
     }
 
@@ -182,9 +199,10 @@ object MedRepository {
         save(context, transform(load(context)))
     }
 
-    /** 清空所有打卡记录（保留药品和时段设置） */
+    /** 清空所有打卡记录（保留药品和时段设置），并删除所有佐证文件 */
     fun clearRecords(context: Context) {
         val d = load(context)
+        d.records.forEach { if (it.evidenceFile.isNotBlank()) EvidenceStore.delete(context, it.evidenceFile) }
         save(context, d.copy(records = emptyList()))
     }
 

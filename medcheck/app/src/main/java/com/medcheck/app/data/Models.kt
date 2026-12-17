@@ -33,6 +33,9 @@ data class Medicine(
     val note: String = ""
 )
 
+/** 佐证方式：拍照 / 语音，空串表示未要求佐证（老版本打卡） */
+enum class EvidenceKind { NONE, PHOTO, VOICE }
+
 /** 一条打卡记录 */
 @Serializable
 data class CheckIn(
@@ -45,7 +48,13 @@ data class CheckIn(
     val medDose: String,
     val medKind: MedKind,
     val doneAt: Long,        // epoch millis
-    val note: String = ""
+    val note: String = "",
+    /** 佐证方式：PHOTO=拍照 / VOICE=语音 / NONE=无 */
+    val evidenceKind: String = EvidenceKind.NONE.name,
+    /** 佐证文件相对路径（app 私有目录 filesDir/evidence/ 下），到期自动删除 */
+    val evidenceFile: String = "",
+    /** 佐证采集时间（epoch millis） */
+    val evidenceAt: Long = 0
 )
 
 /** 统计 / 汇总视图 */

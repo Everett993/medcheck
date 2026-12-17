@@ -23,17 +23,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.medcheck.app.data.EvidenceKind
 import com.medcheck.app.data.MedKind
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.NotificationHelper
+import com.medcheck.app.ui.CheckInConfirmDialog
 import com.medcheck.app.widget.WidgetUpdater
 
 /**
@@ -94,6 +100,7 @@ private fun LockCheckInScreen(
         ?: slot?.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
 
     val isInjection = med?.kind == MedKind.INJECTION
+    var showEvidenceDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -140,10 +147,14 @@ private fun LockCheckInScreen(
             Button(
                 onClick = {
                     if (slot != null) {
-                        MedRepository.checkIn(context, day, slot, med)
-                        afterLockCheckIn(context)
+                        if (data.strongBinding) {
+                            showEvidenceDialog = true
+                        } else {
+                            MedRepository.checkIn(context, day, slot, med)
+                            afterLockCheckIn(context)
+                            onClose()
+                        }
                     }
-                    onClose()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -177,6 +188,26 @@ private fun LockCheckInScreen(
                 )
             }
         }
+    }
+
+    if (showEvidenceDialog) {
+        CheckInConfirmDialog(
+            slotName = slot?.name ?: "本次用药",
+            retainDays = data.evidenceDays,
+            onDone = { kind, file ->
+                showEvidenceDialog = false
+                if (slot != null) {
+                    val record = MedRepository.checkIn(
+                        context, day, slot, med,
+                        evidenceKind = kind.name, evidenceFile = file
+                    )
+                    afterLockCheckIn(context)
+                    NotificationHelper.showDoneReceipt(context, record)
+                }
+                onClose()
+            },
+            onDismiss = { showEvidenceDialog = false }
+        )
     }
 }
 
