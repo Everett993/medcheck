@@ -25,7 +25,15 @@ data class AppData(
     val useAlarmClock: Boolean = false,
     val reminderAtStart: Boolean = true,
     /** 锁屏时是否全屏弹出打卡界面（Android 14+ 需授予"闹钟和提醒"特殊权限） */
-    val fullScreenCheckIn: Boolean = true
+    val fullScreenCheckIn: Boolean = true,
+    /** 到点时用语音播报一次（"该吃药了/该打针了"），每个时段每天只播报一次 */
+    val voiceAnnouncement: Boolean = true,
+    /** 是否开启"到点未打卡自动提醒家人"（微信推送） */
+    val familyPushEnabled: Boolean = false,
+    /** 家人提醒用的推送令牌（PushPlus 微信推送） */
+    val familyPushToken: String = "",
+    /** 到点后超过多少分钟仍未打卡，就提醒家人（默认 30 分钟） */
+    val familyUncheckinMinutes: Int = 30
 ) {
     companion object {
         fun defaultSlots(): List<DoseSlot> = listOf(

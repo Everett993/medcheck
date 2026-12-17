@@ -3,8 +3,13 @@ package com.medcheck.app.ui
 // fix-乱码: 新增注释以失效 Gradle 构建缓存，强制 UTF-8 重新编译中文界面文案
 
 import android.app.TimePickerDialog
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +67,7 @@ import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.NotificationHelper
+import com.medcheck.app.widget.MedWidgetReceiver
 import com.medcheck.app.widget.WidgetUpdater
 import kotlinx.coroutines.delay
 
@@ -507,6 +513,8 @@ private fun SettingsTab(data: AppData) {
     val context = LocalContext.current
 
     var hasNotifPermission by remember { mutableStateOf(true) }
+    var familyToken by remember { mutableStateOf(data.familyPushToken) }
+    var familyMinutes by remember { mutableStateOf(data.familyUncheckinMinutes) }
     LaunchedEffect(Unit) {
         hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
@@ -572,13 +580,96 @@ private fun SettingsTab(data: AppData) {
                 )
                 SwitchSetting(
                     title = "锁屏全屏打卡",
-                    desc = "锁屏时到点直接弹出打卡界面，不解锁就能点；Android 14+ 需授予\"闹钟和提醒\"权限",
+                    desc = "锁屏时到点直接弹出打卡界面，不解锁就能点",
                     checked = data.fullScreenCheckIn,
                     onChange = { v ->
                         MedRepository.updateSettings(context) { it.copy(fullScreenCheckIn = v) }
                         afterChange(context)
                     }
                 )
+                // Android 14+ 需手动授予"闹钟和提醒"权限才能全屏弹出
+                if (Build.VERSION.SDK_INT >= 33 && data.fullScreenCheckIn) {
+                    val fsGranted = remember { checkFullScreenGranted(context) }
+                    if (!fsGranted) {
+                        Text(
+                            "提示：此手机（Android 14 及以上）需授予\"闹钟和提醒\"权限才能锁屏全屏弹出，否则退化为普通通知。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Button(onClick = { openFullScreenSettings(context) }) {
+                            Text("去设置里开启全屏弹出")
+                        }
+                    }
+                }
+                SwitchSetting(
+                    title = "语音播报",
+                    desc = "到点时用语音报一次\"该吃药了/该打针了\"，每个时段每天只报一次",
+                    checked = data.voiceAnnouncement,
+                    onChange = { v ->
+                        MedRepository.updateSettings(context) { it.copy(voiceAnnouncement = v) }
+                    }
+                )
+            }
+        }
+
+        item { Text("桌面小组件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        item {
+            SettingCard(title = "添加到桌面", done = false) {
+                Text(
+                    "把打卡小组件放到桌面，不用打开 App 就能看到今天的吃药/打针进度，点击即可打卡。\n\n" +
+                        "方法：长按桌面空白处 → 添加小组件 → 找到\"药记\"。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = { pinWidget(context) }, shape = RoundedCornerShape(14.dp)) {
+                    Text("一键添加到桌面")
+                }
+            }
+        }
+
+        item { Text("家人提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        item {
+            SettingCard(title = "到点未打卡自动提醒家人", done = data.familyPushEnabled && data.familyPushToken.isNotBlank()) {
+                SwitchSetting(
+                    title = "开启家人提醒",
+                    desc = "到点后超过设定时间仍未打卡，自动在家人微信收到提醒",
+                    checked = data.familyPushEnabled,
+                    onChange = { v ->
+                        MedRepository.updateSettings(context) { it.copy(familyPushEnabled = v) }
+                        afterChange(context)
+                    }
+                )
+                OutlinedTextField(
+                    value = familyToken,
+                    onValueChange = { familyToken = it },
+                    label = { Text("PushPlus 令牌") },
+                    placeholder = { Text("粘贴你的 token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { saveFamilySettings(context, familyToken, familyMinutes); afterChange(context) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("保存令牌设置") }
+                Text(
+                    "说明：先微信关注\"PushPlus 推送加\"公众号，进入\"一对一推送\"复制你的 token 填到上面。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("到点后多少分钟没打卡就提醒：", style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.width(8.dp))
+                    Text("${familyMinutes}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        if (familyMinutes > 5) { familyMinutes -= 5; saveFamilySettings(context, familyToken, familyMinutes); afterChange(context) }
+                    }) { Text("－") }
+                    TextButton(onClick = {
+                        if (familyMinutes < 120) { familyMinutes += 5; saveFamilySettings(context, familyToken, familyMinutes); afterChange(context) }
+                    }) { Text("＋") }
+                }
             }
         }
 
@@ -754,4 +845,46 @@ private fun TimeButton(label: String, minOfDay: Int, onPicked: (Int) -> Unit) {
             minOfDay / 60, minOfDay % 60, true
         ).show()
     }) { Text("$label " + TimeLogic.fmtMin(minOfDay)) }
+}
+
+/** 保存家人提醒的令牌与容忍分钟数 */
+private fun saveFamilySettings(context: Context, token: String, minutes: Int) {
+    MedRepository.updateSettings(context) {
+        it.copy(familyPushToken = token, familyUncheckinMinutes = minutes)
+    }
+}
+
+/** 一键把小组件固定到桌面（系统会弹出确认框；部分桌面不支持则无反应） */
+private fun pinWidget(context: Context) {
+    val app = context.applicationContext
+    val mgr = AppWidgetManager.getInstance(app)
+    val cn = ComponentName(app, MedWidgetReceiver::class.java)
+    if (Build.VERSION.SDK_INT >= 26) {
+        mgr.requestPinAppWidget(cn, null, null)
+    } else {
+        // 老版本不支持一键固定，提示手动添加
+        val intent = Intent(Settings.ACTION_APPWIDGET_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        app.startActivity(intent)
+    }
+}
+
+/** Android 14+ 是否已授予"闹钟和提醒"（全屏弹出）权限 */
+private fun checkFullScreenGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= 33) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        return nm.canUseFullScreenIntent()
+    }
+    return true
+}
+
+/** 跳到系统设置里的"闹钟和提醒"页 */
+private fun openFullScreenSettings(context: Context) {
+    val app = context.applicationContext
+    val intent = if (Build.VERSION.SDK_INT >= 34) {
+        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + app.packageName))
+    } else {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra("android.provider.extra.APP_PACKAGE", app.packageName)
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    app.startActivity(intent)
 }

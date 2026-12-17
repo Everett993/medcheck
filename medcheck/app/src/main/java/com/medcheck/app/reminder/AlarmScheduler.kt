@@ -28,6 +28,8 @@ object AlarmScheduler {
         data.slots.filter { it.enabled }.forEach { slot ->
             cancelSlot(am, app, slot.id, today.toString())
             cancelSlot(am, app, slot.id, today.plusDays(1).toString())
+            cancelFamilyCheck(am, app, slot.id, today.toString())
+            cancelFamilyCheck(am, app, slot.id, today.plusDays(1).toString())
         }
 
         // 为每个启用时段安排“今天下一个尚未过去的开始时刻”和“明天同一时刻”
@@ -40,6 +42,18 @@ object AlarmScheduler {
             scheduleSlot(am, app, slot, today.plusDays(1))
         }
 
+        // 到点未打卡 → 提醒家人（按设定容忍分钟数，在开始时刻之后触发）
+        if (data.familyPushEnabled && data.familyPushToken.isNotBlank()) {
+            data.slots.filter { it.enabled }.forEach { slot ->
+                val now = System.currentTimeMillis()
+                val checkToday = TimeLogic.startOf(today, slot) + data.familyUncheckinMinutes.toLong() * 60_000L
+                if (checkToday > now) {
+                    scheduleFamilyCheck(am, app, slot, today, data.familyUncheckinMinutes)
+                }
+                scheduleFamilyCheck(am, app, slot, today.plusDays(1), data.familyUncheckinMinutes)
+            }
+        }
+
         // 每天 0:05 重新安排一次（跨天 + 防止被系统清掉）
         schedulePeriodic(am, app)
     }
@@ -48,6 +62,31 @@ object AlarmScheduler {
         val triggerAt = TimeLogic.startOf(date, slot)
         val pi = slotPendingIntent(context, slot.id, date.toString())
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+    }
+
+    /** 到点 + 容忍分钟后的“家人未打卡提醒”闹钟 */
+    private fun scheduleFamilyCheck(am: AlarmManager, context: Context, slot: com.medcheck.app.data.DoseSlot, date: LocalDate, graceMin: Int) {
+        val triggerAt = TimeLogic.startOf(date, slot) + graceMin.toLong() * 60_000L
+        val pi = familyCheckPendingIntent(context, slot.id, date.toString())
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+    }
+
+    fun cancelFamilyCheck(am: AlarmManager, context: Context, slotId: String, date: String) {
+        val pi = familyCheckPendingIntent(context, slotId, date)
+        am.cancel(pi)
+    }
+
+    private fun familyCheckPendingIntent(context: Context, slotId: String, date: String): PendingIntent {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_FAMILY_CHECK
+            putExtra(AlarmReceiver.EXTRA_SLOT_ID, slotId)
+            putExtra(AlarmReceiver.EXTRA_DATE, date)
+        }
+        val code = ("family" + slotId + "#" + date).hashCode()
+        return PendingIntent.getBroadcast(
+            context, code, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     fun cancelSlot(am: AlarmManager, context: Context, slotId: String, date: String) {

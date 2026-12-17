@@ -18,6 +18,7 @@ class AlarmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_SLOT_ALARM = "com.medcheck.app.ACTION_SLOT_ALARM"
         const val ACTION_MINUTE_TICK = "com.medcheck.app.ACTION_MINUTE_TICK"
+        const val ACTION_FAMILY_CHECK = "com.medcheck.app.ACTION_FAMILY_CHECK"
         const val EXTRA_SLOT_ID = "slot_id"
         const val EXTRA_DATE = "date"
     }
@@ -25,6 +26,24 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         when (intent.action) {
+            ACTION_FAMILY_CHECK -> {
+                // 到点 + 容忍分钟：仍未打卡则提醒家人
+                val slotId = intent.getStringExtra(EXTRA_SLOT_ID) ?: return
+                val date = intent.getStringExtra(EXTRA_DATE) ?: return
+                val data = MedRepository.load(app)
+                val slot = data.slots.firstOrNull { it.id == slotId } ?: return
+                if (data.familyPushEnabled && data.familyPushToken.isNotBlank()) {
+                    if (MedRepository.findRecord(app, date, slotId) == null) {
+                        val med = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
+                        val medText = if (med != null) med.name + (if (med.dose.isNotBlank()) " " + med.dose else "") else ""
+                        FamilyPusher.pushUncheckin(
+                            app, slotId, date, slot.name,
+                            TimeLogic.fmtMin(slot.startMin), medText
+                        )
+                    }
+                }
+            }
+
             ACTION_SLOT_ALARM -> {
                 val active = NotificationHelper.refreshActiveNotifications(app)
                 WidgetUpdater.updateAll(app)
