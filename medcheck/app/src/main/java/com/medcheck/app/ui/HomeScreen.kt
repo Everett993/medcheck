@@ -862,8 +862,8 @@ private fun pinWidget(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {
         mgr.requestPinAppWidget(cn, null, null)
     } else {
-        // 老版本不支持一键固定，提示手动添加
-        val intent = Intent(Settings.ACTION_APPWIDGET_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // 老版本不支持一键固定，提示手动添加（打开系统设置）
+        val intent = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         app.startActivity(intent)
     }
 }
