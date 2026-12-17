@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 打卡佐证：语音确认（按住说话）需要录音权限 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 精确闹钟：让"到点吃药"准时触发，不被系统休眠延迟（需在系统设置里授予"闹钟和提醒"权限） -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name=".App"
@@ -48,9 +50,10 @@
             android:theme="@style/Theme.MedCheck.FullScreen" />
 
         <!-- 桌面小组件 -->
+        <!-- 注意：小组件 receiver 必须 exported=true，否则系统桌面无法发现/绑定，小组件无法添加或显示 -->
         <receiver
             android:name=".widget.MedWidgetReceiver"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

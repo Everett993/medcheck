@@ -63,6 +63,7 @@ import com.medcheck.app.data.CheckIn
 import com.medcheck.app.data.DoseSlot
 import com.medcheck.app.data.EvidenceKind
 import com.medcheck.app.data.MedKind
+import com.medcheck.app.data.Medicine
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
@@ -221,6 +222,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
     val med = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
     val rec = state.checkIn
     var showEvidenceDialog by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
 
     val container = when {
         state.isDone -> MaterialTheme.colorScheme.surfaceVariant
@@ -283,6 +285,10 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                         color = statusColor
                     )
                 }
+                // 卡片上的小编辑入口：方便直接改时间/药品，主按钮仍是打卡
+                TextButton(onClick = { showEditDialog = true }) {
+                    Text("编辑", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
             }
             Spacer(Modifier.height(12.dp))
             if (state.isDone) {
@@ -336,6 +342,117 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                 NotificationHelper.showDoneReceipt(context, record)
             },
             onDismiss = { showEvidenceDialog = false }
+        )
+    }
+
+    if (showEditDialog) {
+        SlotEditDialog(
+            slot = slot,
+            medicines = data.medicines,
+            onDismiss = { showEditDialog = false }
+        )
+    }
+}
+
+// ===================== 时段编辑（卡片一键编辑：时间 + 药品） =====================
+
+/** 卡片上的一键编辑弹窗：在这一处同时改「几点吃」和「吃什么药」，主打卡按钮不受影响。 */
+@Composable
+private fun SlotEditDialog(
+    slot: DoseSlot,
+    medicines: List<Medicine>,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var nameEdit by remember(slot.id) { mutableStateOf(slot.name) }
+    val boundMed = slot.defaultMedId?.let { id -> medicines.firstOrNull { it.id == id } }
+    var showMedPicker by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑「${slot.name}」") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = nameEdit,
+                    onValueChange = { nameEdit = it },
+                    label = { Text("时段名称（如：早餐药）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TimeButton("开始时间", slot.startMin) { newMin ->
+                        MedRepository.updateSlot(context, slot.copy(startMin = newMin))
+                        afterChange(context)
+                    }
+                    TimeButton("结束时间", slot.endMin) { newMin ->
+                        MedRepository.updateSlot(context, slot.copy(endMin = newMin))
+                        afterChange(context)
+                    }
+                }
+                // 绑定药品：直接在这一处选，不用跳去"药品"页
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("吃什么：", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { showMedPicker = true }) {
+                        Text(
+                            boundMed?.name ?: "未绑定药品",
+                            color = if (boundMed != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (boundMed != null) {
+                    Text(
+                        "剂量：${boundMed.dose.ifBlank { "未填写（可到\"药品\"页补充）" }} · " +
+                            (if (boundMed.kind == MedKind.INJECTION) "注射" else "药片"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                MedRepository.updateSlot(context, slot.copy(name = nameEdit.trim().ifBlank { slot.name }))
+                afterChange(context)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+
+    if (showMedPicker) {
+        AlertDialog(
+            onDismissRequest = { showMedPicker = false },
+            title = { Text("给「${nameEdit.ifBlank { slot.name }}」选药品") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        MedRepository.updateSlot(context, slot.copy(defaultMedId = null))
+                        showMedPicker = false
+                        afterChange(context)
+                    }) { Text("不绑定（到点再选）") }
+                    medicines.forEach { med ->
+                        OutlinedButton(
+                            onClick = {
+                                MedRepository.updateSlot(context, slot.copy(defaultMedId = med.id))
+                                showMedPicker = false
+                                afterChange(context)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(med.name + if (med.dose.isNotBlank()) " · ${med.dose}" else "")
+                        }
+                    }
+                    if (medicines.isEmpty()) {
+                        Text("还没有药品，请先到「药品」页面添加。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showMedPicker = false }) { Text("关闭") } }
         )
     }
 }
@@ -622,6 +739,20 @@ private fun SettingsTab(data: AppData) {
                         )
                         Button(onClick = { openFullScreenSettings(context) }) {
                             Text("去设置里开启全屏弹出")
+                        }
+                    }
+                }
+                // Android 12+ 需授予"闹钟和提醒"权限才能准时到点提醒（否则会被系统休眠延迟）
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val exactGranted = remember { checkExactAlarmGranted(context) }
+                    if (!exactGranted) {
+                        Text(
+                            "提示：此手机（Android 12 及以上）需授予\"闹钟和提醒\"权限，吃药提醒才会准时响起，否则可能被延迟。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Button(onClick = { openExactAlarmSettings(context) }) {
+                            Text("去设置里开启准点提醒")
                         }
                     }
                 }
@@ -945,4 +1076,21 @@ private fun openFullScreenSettings(context: Context) {
     }
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     app.startActivity(intent)
+}
+
+/** Android 12+ 是否已授予"闹钟和提醒"（精确闹钟）权限 */
+private fun checkExactAlarmGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= 31) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        return try { am.canScheduleExactAlarms() } catch (e: Exception) { false }
+    }
+    return true
+}
+
+/** 跳到系统设置里的"闹钟和提醒"（精确闹钟权限）页 */
+private fun openExactAlarmSettings(context: Context) {
+    val app = context.applicationContext
+    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + app.packageName))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { app.startActivity(intent) }
 }

@@ -61,14 +61,38 @@ object AlarmScheduler {
     private fun scheduleSlot(am: AlarmManager, context: Context, slot: com.medcheck.app.data.DoseSlot, date: LocalDate) {
         val triggerAt = TimeLogic.startOf(date, slot)
         val pi = slotPendingIntent(context, slot.id, date.toString())
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        schedule(am, triggerAt, pi)
     }
 
     /** 到点 + 容忍分钟后的“家人未打卡提醒”闹钟 */
     private fun scheduleFamilyCheck(am: AlarmManager, context: Context, slot: com.medcheck.app.data.DoseSlot, date: LocalDate, graceMin: Int) {
         val triggerAt = TimeLogic.startOf(date, slot) + graceMin.toLong() * 60_000L
         val pi = familyCheckPendingIntent(context, slot.id, date.toString())
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        schedule(am, triggerAt, pi)
+    }
+
+    /**
+     * 统一安排闹钟：能用精确闹钟就用精确闹钟（到点准时触发，不被休眠延迟），
+     * 用户没授予"闹钟和提醒"权限则退回非精确闹钟（会被系统延迟，但总比没有强）。
+     */
+    private fun schedule(am: AlarmManager, triggerAt: Long, pi: PendingIntent) {
+        val exact = canUseExactAlarm(am)
+        if (exact) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        } else {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
+    }
+
+    /** 是否可用精确闹钟：Android 12+ 需在系统设置授予"闹钟和提醒"权限；低版本默认可用 */
+    private fun canUseExactAlarm(am: AlarmManager): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                am.canScheduleExactAlarms()
+            } catch (e: Exception) {
+                false
+            }
+        } else true
     }
 
     fun cancelFamilyCheck(am: AlarmManager, context: Context, slotId: String, date: String) {
@@ -115,7 +139,7 @@ object AlarmScheduler {
         )
         // 每天 0:05 左右触发；用非精确闹钟，不依赖精确闹钟权限
         val triggerAt = System.currentTimeMillis() + 60_000L * 5
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        schedule(am, triggerAt, pi)
     }
 
     /** 每分钟提醒用的闹钟（当有未打卡时段时启用） */
@@ -130,7 +154,7 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val triggerAt = System.currentTimeMillis() + 60_000L
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        schedule(am, triggerAt, pi)
     }
 
     fun cancelMinuteTick(context: Context) {
