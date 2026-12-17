@@ -1,10 +1,10 @@
 package com.medcheck.app.ui
 
+// fix-乱码: 新增注释以失效 Gradle 构建缓存，强制 UTF-8 重新编译中文界面文案
+
 import android.app.TimePickerDialog
 import android.content.Context
-import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +71,7 @@ fun HomeScreen() {
     val context = LocalContext.current
     val data by MedRepository.data.collectAsState()
     var tab by remember { mutableStateOf(0) }
-    // æ¯åéå·æ°ä¸æ¬¡âå½åæ¶é´âï¼è®©æ¶æ®µç¶æï¼è¿è¡ä¸­ / è¶æ¶ï¼èªå¨åå
+    // 每分钟刷新一次“当前时间”，让时段状态（进行中 / 超时）自动变化
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -82,13 +82,13 @@ fun HomeScreen() {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { TopAppBar(title = { Text("è¯è®°") }) },
+        topBar = { TopAppBar(title = { Text("药记") }) },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = {}, label = { Text("ä»å¤©") })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = {}, label = { Text("è¯å") })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = {}, label = { Text("åå²") })
-                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = {}, label = { Text("è®¾ç½®") })
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = {}, label = { Text("今天") })
+                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = {}, label = { Text("药品") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = {}, label = { Text("历史") })
+                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = {}, label = { Text("设置") })
             }
         }
     ) { innerPadding ->
@@ -103,12 +103,12 @@ fun HomeScreen() {
     }
 }
 
-// ===================== ä»å¤© =====================
+// ===================== 今天 =====================
 
 @Composable
 private fun TodayTab(data: AppData, nowMillis: Long) {
     val context = LocalContext.current
-    // ä¾èµ nowMillis ä½¿å¶æ¯åééæ°è®¡ç®
+    // 依赖 nowMillis 使其每分钟重新计算
     val states = remember(data, nowMillis / 60_000) { TimeLogic.todayStates(data) }
     val progress = states.count { it.isDone }
 
@@ -128,7 +128,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("ä»æ¥è¿åº¦", style = MaterialTheme.typography.labelLarge)
+                        Text("今日进度", style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "$progress / ${states.size}",
@@ -136,7 +136,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    // åå½¢è¿åº¦ç¯ï¼iOS é£æ ¼ç®æ´ï¼
+                    // 圆形进度环（iOS 风格简洁）
                     Box(
                         modifier = Modifier
                             .size(64.dp)
@@ -157,14 +157,14 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                 val primary = TimeLogic.primaryDue(data)
                 val statusText = when {
                     primary != null && primary.isDue ->
-                        "æ­£å¨è¿è¡ï¼${primary.slot.name}ï¼å°ç¹è®°å¾æå¡"
+                        "正在进行：${primary.slot.name}，到点记得打卡"
                     primary != null ->
-                        "å·²è¶è¿ ${primary.slot.name} çæ¶é´è¿æ²¡æå¡"
+                        "已超过 ${primary.slot.name} 的时间还没打卡"
                     next != null ->
-                        "ä¸ä¸æ¬¡ï¼${next.slot.name} ${TimeLogic.fmtMin(next.slot.startMin)}"
+                        "下一次：${next.slot.name} ${TimeLogic.fmtMin(next.slot.startMin)}"
                     states.isNotEmpty() && progress == states.size ->
-                        "ä»å¤©å¨é¨å®æï¼çæ£ï¼"
-                    else -> "ä»å¤©æ²¡æå®æ"
+                        "今天全部完成，真棒！"
+                    else -> "今天没有安排"
                 }
                 val statusColor = if (primary != null && primary.isDue || primary != null) {
                     MaterialTheme.colorScheme.onErrorContainer
@@ -185,7 +185,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
         if (states.isEmpty()) {
             item {
                 Text(
-                    "è¿æ²¡æè®¾ç½®æ¶æ®µï¼å»ãè®¾ç½®ãéæ·»å ã",
+                    "还没有设置时段，去「设置」里添加。",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -195,7 +195,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
     }
 }
 
-/** æå¡åçç»ä¸å·æ°ï¼éç¥ãé¹éãå°ç»ä»¶ãåå­æ°æ®ä¸èµ·æ´æ°ã */
+/** 打卡后的统一刷新：通知、闹钟、小组件、内存数据一起更新。 */
 private fun afterChange(context: Context) {
     NotificationHelper.refreshActiveNotifications(context)
     AlarmScheduler.rescheduleAll(context)
@@ -232,7 +232,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // åè§å¾æ ï¼æç±»åæ¾ç¤ºè¯/éï¼
+                // 圆角图标（按类型显示药/针）
                 Box(
                     modifier = Modifier
                         .size(46.dp)
@@ -247,7 +247,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (med?.kind == MedKind.INJECTION) "ð" else "ð",
+                        if (med?.kind == MedKind.INJECTION) "💉" else "💊",
                         fontSize = 22.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
@@ -256,7 +256,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(slot.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        TimeLogic.fmtMin(slot.startMin) + " â " + TimeLogic.fmtMin(slot.endMin),
+                        TimeLogic.fmtMin(slot.startMin) + " – " + TimeLogic.fmtMin(slot.endMin),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -264,11 +264,11 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                     Text(
                         when {
                             state.isDone && rec != null ->
-                                "â å·²æå¡ ${TimeLogic.fmtTime(rec.doneAt)} Â· ${rec.medName}" +
-                                    if (rec.medDose.isBlank()) "" else " Â· ${rec.medDose}"
-                            state.isOverdue -> "å·²è¿æ¶æ®µï¼ä»æªæå¡ï¼ä¼ç»§ç»­æéï¼"
-                            state.isDue -> "ç°å¨è¯¥" + if (med?.kind == MedKind.INJECTION) "æé" else "åè¯" + "äº"
-                            else -> "è¿æ²¡å°æ¶é´"
+                                "✓ 已打卡 ${TimeLogic.fmtTime(rec.doneAt)} · ${rec.medName}" +
+                                    if (rec.medDose.isBlank()) "" else " · ${rec.medDose}"
+                            state.isOverdue -> "已过时段，仍未打卡（会继续提醒）"
+                            state.isDue -> "现在该" + if (med?.kind == MedKind.INJECTION) "打针" else "吃药" + "了"
+                            else -> "还没到时间"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = statusColor
@@ -284,7 +284,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
-                ) { Text("æ¤éæ¬æ¬¡æå¡", modifier = Modifier.padding(vertical = 4.dp)) }
+                ) { Text("撤销本次打卡", modifier = Modifier.padding(vertical = 4.dp)) }
             } else {
                 Button(
                     onClick = {
@@ -299,7 +299,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                     )
                 ) {
                     Text(
-                        if (state.isOverdue) "è¶æ¶ï¼ç°å¨æå¡" else if (state.isDue) "ç°å¨æå¡" else "æå¡",
+                        if (state.isOverdue) "超时，现在打卡" else if (state.isDue) "现在打卡" else "打卡",
                         modifier = Modifier.padding(vertical = 6.dp),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -310,7 +310,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
     }
 }
 
-// ===================== è¯å =====================
+// ===================== 药品 =====================
 
 @Composable
 private fun MedicinesTab(data: AppData) {
@@ -323,13 +323,13 @@ private fun MedicinesTab(data: AppData) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { Text("è¯ååè¡¨", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item { Text("药品列表", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
         item {
             Button(
                 onClick = { showAdd = true },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
-            ) { Text("ï¼ æ·»å è¯å") }
+            ) { Text("＋ 添加药品") }
         }
         items(data.medicines, key = { it.id }) { med ->
             Card(
@@ -341,7 +341,7 @@ private fun MedicinesTab(data: AppData) {
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // è¯ååè§å¾æ 
+                    // 药品圆角图标
                     Box(
                         modifier = Modifier
                             .size(46.dp)
@@ -350,7 +350,7 @@ private fun MedicinesTab(data: AppData) {
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            if (med.kind == MedKind.INJECTION) "ð" else "ð",
+                            if (med.kind == MedKind.INJECTION) "💉" else "💊",
                             fontSize = 22.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
@@ -361,7 +361,7 @@ private fun MedicinesTab(data: AppData) {
                             Text(med.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (med.kind == MedKind.INJECTION) "é" else "è¯",
+                                if (med.kind == MedKind.INJECTION) "针" else "药",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -369,9 +369,9 @@ private fun MedicinesTab(data: AppData) {
                         if (med.dose.isNotBlank()) Text(med.dose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (med.note.isNotBlank()) Text(med.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton(onClick = { editing = MedicineEditRequest(med) }) { Text("ç¼è¾") }
+                    TextButton(onClick = { editing = MedicineEditRequest(med) }) { Text("编辑") }
                     TextButton(onClick = { MedRepository.deleteMedicine(context, med.id) }) {
-                        Text("å é¤", color = MaterialTheme.colorScheme.error)
+                        Text("删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -379,7 +379,7 @@ private fun MedicinesTab(data: AppData) {
         if (data.medicines.isEmpty()) {
             item {
                 Text(
-                    "è¿æ²¡æè¯åãåå¨ãè®¾ç½® â æ¶æ®µä¸ç¨è¯ãééå¥½æ¶æ®µï¼ååæ¥æ·»å æ¯ä¸ªæ¶æ®µè¦åçè¯ã",
+                    "还没有药品。先在「设置 → 时段与用药」里配好时段，再回来添加每个时段要吃的药。",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -425,43 +425,43 @@ private fun MedicineDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "æ·»å è¯å" else "ç¼è¾è¯å") },
+        title = { Text(if (initial == null) "添加药品" else "编辑药品") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("åç§°ï¼å¦ï¼äºç²åèï¼") },
+                    label = { Text("名称（如：二甲双胍）") },
                     singleLine = true
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = kind == MedKind.PILL, onClick = { kind = MedKind.PILL }, label = { Text("è¯ç") })
-                    FilterChip(selected = kind == MedKind.INJECTION, onClick = { kind = MedKind.INJECTION }, label = { Text("æ³¨å°") })
+                    FilterChip(selected = kind == MedKind.PILL, onClick = { kind = MedKind.PILL }, label = { Text("药片") })
+                    FilterChip(selected = kind == MedKind.INJECTION, onClick = { kind = MedKind.INJECTION }, label = { Text("注射") })
                 }
                 OutlinedTextField(
                     value = dose,
                     onValueChange = { dose = it },
-                    label = { Text("åéï¼å¦ï¼1 ç / 10 åä½ï¼") },
+                    label = { Text("剂量（如：1 片 / 10 单位）") },
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("å¤æ³¨ï¼å¯ç©ºï¼") },
+                    label = { Text("备注（可空）") },
                     singleLine = true
                 )
             }
         },
         confirmButton = {
             TextButton(onClick = { if (name.isNotBlank()) onConfirm(name.trim(), kind, dose.trim(), note.trim()) }) {
-                Text("ä¿å­")
+                Text("保存")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("åæ¶") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
 }
 
-// ===================== åå² =====================
+// ===================== 历史 =====================
 
 @Composable
 private fun HistoryTab(data: AppData) {
@@ -471,9 +471,9 @@ private fun HistoryTab(data: AppData) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item { Text("åå²è®°å½", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item { Text("历史记录", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
         if (records.isEmpty()) {
-            item { Text("è¿æ²¡æè®°å½ã", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("还没有记录。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         items(records, key = { it.id }) { r ->
             Card(
@@ -486,7 +486,7 @@ private fun HistoryTab(data: AppData) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("${r.slotName} Â· ${r.medName}", fontWeight = FontWeight.Medium)
+                        Text("${r.slotName} · ${r.medName}", fontWeight = FontWeight.Medium)
                         if (r.medDose.isNotBlank()) Text(r.medDose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(
@@ -500,21 +500,18 @@ private fun HistoryTab(data: AppData) {
     }
 }
 
-// ===================== è®¾ç½® =====================
+// ===================== 设置 =====================
 
 @Composable
 private fun SettingsTab(data: AppData) {
     val context = LocalContext.current
 
     var hasNotifPermission by remember { mutableStateOf(true) }
-    var hasExactAlarm by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         } else true
-        val am = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-        hasExactAlarm = if (Build.VERSION.SDK_INT >= 31) am.canScheduleExactAlarms() else true
     }
 
     LazyColumn(
@@ -522,12 +519,12 @@ private fun SettingsTab(data: AppData) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { Text("æéä¸æéè®¾ç½®", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item { Text("权限与提醒设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
 
         item {
-            SettingCard(title = "éç¥æé", done = hasNotifPermission) {
+            SettingCard(title = "通知权限", done = hasNotifPermission) {
                 if (hasNotifPermission) {
-                    Text("å·²å¼å¯ â", color = MaterialTheme.colorScheme.primary)
+                    Text("已开启 ✓", color = MaterialTheme.colorScheme.primary)
                 } else {
                     Button(onClick = {
                         if (Build.VERSION.SDK_INT >= 33) {
@@ -539,22 +536,7 @@ private fun SettingsTab(data: AppData) {
                             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                                 android.content.pm.PackageManager.PERMISSION_GRANTED
                         } else true
-                    }) { Text("æäºéç¥æé") }
-                }
-            }
-        }
-
-        item {
-            SettingCard(title = "ç²¾ç¡®é¹éæé", done = hasExactAlarm) {
-                if (hasExactAlarm) {
-                    Text("å·²å¼å¯ â", color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Button(onClick = {
-                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                            setData(android.net.Uri.parse("package:${context.packageName}"))
-                        }
-                        context.startActivity(intent)
-                    }) { Text("å»å¼å¯") }
+                    }) { Text("授予通知权限") }
                 }
             }
         }
@@ -562,8 +544,8 @@ private fun SettingsTab(data: AppData) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SwitchSetting(
-                    title = "è¿äºæ¶æ®µä»æç»­æé",
-                    desc = "å°æ¶é´åè¿æ²¡æå¡å°±ä¸ç´æ¾ç¤ºéç¥ï¼ç´å°æå¡",
+                    title = "过了时段仍持续提醒",
+                    desc = "到时间后还没打卡就一直显示通知，直到打卡",
                     checked = data.keepReminderAfterWindow,
                     onChange = { v ->
                         MedRepository.updateSettings(context) { it.copy(keepReminderAfterWindow = v) }
@@ -571,8 +553,8 @@ private fun SettingsTab(data: AppData) {
                     }
                 )
                 SwitchSetting(
-                    title = "éå¨æé",
-                    desc = "å°ç¹æ¶éå¨ä¸ä¸",
+                    title = "震动提醒",
+                    desc = "到点时震动一下",
                     checked = data.vibrate,
                     onChange = { v ->
                         MedRepository.updateSettings(context) { it.copy(vibrate = v) }
@@ -580,27 +562,18 @@ private fun SettingsTab(data: AppData) {
                     }
                 )
                 SwitchSetting(
-                    title = "åé",
-                    desc = "é»è®¤å³é­ï¼å¼å¯åå°ç¹ä¼æå£°é³",
+                    title = "响铃",
+                    desc = "默认关闭，开启后到点会有声音",
                     checked = data.sound,
                     onChange = { v ->
                         MedRepository.updateSettings(context) { it.copy(sound = v) }
                         NotificationHelper.ensureChannels(context)
                     }
                 )
-                SwitchSetting(
-                    title = "ä½¿ç¨é¹éçº§å«æé",
-                    desc = "æ´ä¸å®¹æè¢«ç³»ç»å»¶è¿ï¼ä½å¯è½è§¦åç³»ç»é¹ééå£°",
-                    checked = data.useAlarmClock,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(useAlarmClock = v) }
-                        afterChange(context)
-                    }
-                )
             }
         }
 
-        item { Text("æ¶æ®µä¸ç¨è¯", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        item { Text("时段与用药", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
         items(data.slots, key = { it.id }) { slot ->
             SlotSettingRow(slot, data)
         }
@@ -608,13 +581,13 @@ private fun SettingsTab(data: AppData) {
             OutlinedButton(onClick = {
                 val newSlot = DoseSlot(
                     id = "s_" + System.currentTimeMillis(),
-                    name = "æ°æ¶æ®µ",
+                    name = "新时段",
                     startMin = 12 * 60,
                     endMin = 14 * 60
                 )
                 MedRepository.addSlot(context, newSlot)
                 afterChange(context)
-            }, shape = RoundedCornerShape(14.dp)) { Text("ï¼ æ·»å æ¶æ®µ") }
+            }, shape = RoundedCornerShape(14.dp)) { Text("＋ 添加时段") }
         }
 
         item {
@@ -625,10 +598,10 @@ private fun SettingsTab(data: AppData) {
                         id = "test",
                         date = TimeLogic.dateStr(TimeLogic.today()),
                         slotId = "test",
-                        slotName = "æµè¯éç¥",
+                        slotName = "测试通知",
                         medId = null,
-                        medName = "æµè¯è¯å",
-                        medDose = "1 ç",
+                        medName = "测试药品",
+                        medDose = "1 片",
                         medKind = MedKind.PILL,
                         doneAt = System.currentTimeMillis()
                     )
@@ -636,7 +609,7 @@ private fun SettingsTab(data: AppData) {
                 },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp)
-            ) { Text("åä¸æ¡æµè¯éç¥") }
+            ) { Text("发一条测试通知") }
         }
 
         item { Spacer(Modifier.height(24.dp)) }
@@ -675,7 +648,7 @@ private fun SlotSettingRow(slot: DoseSlot, data: AppData) {
     var showMedPicker by remember { mutableStateOf(false) }
     var showEdit by remember { mutableStateOf(false) }
     var nameEdit by remember(slot.id) { mutableStateOf(slot.name) }
-    val medName = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name } ?: "æªç»å®è¯å"
+    val medName = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name } ?: "未绑定药品"
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -687,26 +660,26 @@ private fun SlotSettingRow(slot: DoseSlot, data: AppData) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(slot.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        TimeLogic.fmtMin(slot.startMin) + " â " + TimeLogic.fmtMin(slot.endMin) + " Â· " + medName,
+                        TimeLogic.fmtMin(slot.startMin) + " – " + TimeLogic.fmtMin(slot.endMin) + " · " + medName,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                TextButton(onClick = { showEdit = !showEdit }) { Text("ç¼è¾") }
+                TextButton(onClick = { showEdit = !showEdit }) { Text("编辑") }
             }
             if (showEdit) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = nameEdit,
                         onValueChange = { nameEdit = it },
-                        label = { Text("æ¶æ®µåç§°") },
+                        label = { Text("时段名称") },
                         singleLine = true
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TimeButton("å¼å§", slot.startMin) { newMin ->
+                        TimeButton("开始", slot.startMin) { newMin ->
                             MedRepository.updateSlot(context, slot.copy(startMin = newMin))
                             afterChange(context)
                         }
-                        TimeButton("ç»æ", slot.endMin) { newMin ->
+                        TimeButton("结束", slot.endMin) { newMin ->
                             MedRepository.updateSlot(context, slot.copy(endMin = newMin))
                             afterChange(context)
                         }
@@ -716,12 +689,12 @@ private fun SlotSettingRow(slot: DoseSlot, data: AppData) {
                             MedRepository.updateSlot(context, slot.copy(name = nameEdit.trim().ifBlank { slot.name }))
                             showEdit = false
                             afterChange(context)
-                        }) { Text("ä¿å­åç§°") }
-                        OutlinedButton(onClick = { showMedPicker = true }) { Text("ç»å®è¯å") }
+                        }) { Text("保存名称") }
+                        OutlinedButton(onClick = { showMedPicker = true }) { Text("绑定药品") }
                         OutlinedButton(onClick = {
                             MedRepository.deleteSlot(context, slot.id)
                             afterChange(context)
-                        }) { Text("å é¤æ¶æ®µ") }
+                        }) { Text("删除时段") }
                     }
                 }
             }
@@ -731,14 +704,14 @@ private fun SlotSettingRow(slot: DoseSlot, data: AppData) {
     if (showMedPicker) {
         AlertDialog(
             onDismissRequest = { showMedPicker = false },
-            title = { Text("ç»ã${slot.name}ãç»å®è¯å") },
+            title = { Text("给「${slot.name}」绑定药品") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         MedRepository.updateSlot(context, slot.copy(defaultMedId = null))
                         showMedPicker = false
                         afterChange(context)
-                    }) { Text("ä¸ç»å®ï¼å°ç¹åéï¼") }
+                    }) { Text("不绑定（到点再选）") }
                     data.medicines.forEach { med ->
                         OutlinedButton(
                             onClick = {
@@ -748,16 +721,16 @@ private fun SlotSettingRow(slot: DoseSlot, data: AppData) {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(med.name + if (med.dose.isNotBlank()) " Â· ${med.dose}" else "")
+                            Text(med.name + if (med.dose.isNotBlank()) " · ${med.dose}" else "")
                         }
                     }
                     if (data.medicines.isEmpty()) {
-                        Text("è¿æ²¡æè¯åï¼è¯·å°ãè¯åãé¡µé¢æ·»å ã", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("还没有药品，请到「药品」页面添加。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { showMedPicker = false }) { Text("å³é­") } }
+            dismissButton = { TextButton(onClick = { showMedPicker = false }) { Text("关闭") } }
         )
     }
 }

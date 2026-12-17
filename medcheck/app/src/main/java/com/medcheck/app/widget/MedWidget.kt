@@ -38,8 +38,8 @@ import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 
 /**
- * æ¡é¢å°ç»ä»¶ï¼ç´æ¥æ¾ç¤ºä»å¤©æ¯ä¸ªæ¶æ®µçç¶æï¼ç¹ä¸ä¸å°±è½æå¡ / æ¤éï¼ä¸ç¨æå¼ Appã
- * æ¯æ¬¡å·æ°ï¼å°ç¹ãæå¡ãè®¾ç½®åæ´ï¼é½ä» [MedRepository] éæ°è¯»åå½åæ°æ®å¹¶æ¸²æã
+ * 桌面小组件：直接显示今天每个时段的状态，点一下就能打卡 / 撤销，不用打开 App。
+ * 每次刷新（到点、打卡、设置变更）都从 [MedRepository] 重新读取当前数据并渲染。
  */
 class MedWidget : GlanceAppWidget() {
 
@@ -47,7 +47,7 @@ class MedWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val data = MedRepository.load(context)
-        // provideContent ç lambda ä¼å¨æ°æ®ååæ¶éæ°ç»åï¼è¿éç¨ remember ä¿è¯åªè¯»ä¸æ¬¡
+        // provideContent 的 lambda 会在数据变化时重新组合，这里用 remember 保证只读一次
         provideContent {
             val states = remember { TimeLogic.todayStates(data) }
             WidgetContent(states, data.medicines.associate { it.id to it.name })
@@ -73,19 +73,19 @@ private fun WidgetContent(states: List<com.medcheck.app.data.SlotDayState>, medN
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "è¯è®°",
+                text = "药记",
                 style = TextStyle(color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             )
             Spacer(GlanceModifier.width(8.dp))
             val done = states.count { it.isDone }
             Text(
-                text = "ä»æ¥ $done/${states.size}",
+                text = "今日 $done/${states.size}",
                 style = TextStyle(color = muted, fontSize = 12.sp)
             )
         }
         Spacer(GlanceModifier.height(6.dp))
         if (states.isEmpty()) {
-            Text(text = "è¿æ²¡æè®¾ç½®æ¶æ®µï¼æå¼ App æ·»å ", style = TextStyle(color = muted, fontSize = 12.sp))
+            Text(text = "还没有设置时段，打开 App 添加", style = TextStyle(color = muted, fontSize = 12.sp))
         } else {
             states.take(4).forEach { state ->
                 SlotRow(state, medNames)
@@ -98,7 +98,7 @@ private fun WidgetContent(states: List<com.medcheck.app.data.SlotDayState>, medN
 @Composable
 private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<String, String>) {
     val rec = state.checkIn
-    val medText = rec?.medName ?: state.slot.defaultMedId?.let { medNames[it] } ?: "æªç»å®è¯å"
+    val medText = rec?.medName ?: state.slot.defaultMedId?.let { medNames[it] } ?: "未绑定药品"
     val fg = ColorProvider(android.graphics.Color.WHITE)
     val muted = ColorProvider(android.graphics.Color.parseColor("#B3FFFFFF"))
     val green = ColorProvider(android.graphics.Color.parseColor("#7CE0B9"))
@@ -132,7 +132,7 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
                 )
                 Spacer(GlanceModifier.width(6.dp))
                 Text(
-                    text = TimeLogic.fmtMin(state.slot.startMin) + "â" + TimeLogic.fmtMin(state.slot.endMin),
+                    text = TimeLogic.fmtMin(state.slot.startMin) + "–" + TimeLogic.fmtMin(state.slot.endMin),
                     style = TextStyle(color = muted, fontSize = 11.sp)
                 )
             }
@@ -140,9 +140,9 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
         }
         Text(
             text = when {
-                state.isDone -> "â " + (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
-                state.isOverdue -> "è¡¥æå¡"
-                else -> "æå¡"
+                state.isDone -> "✓ " + (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
+                state.isOverdue -> "补打卡"
+                else -> "打卡"
             },
             style = TextStyle(
                 color = when {

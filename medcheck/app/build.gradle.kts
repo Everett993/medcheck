@@ -13,8 +13,8 @@ android {
         applicationId = "com.medcheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
@@ -30,10 +30,14 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // 强制源码与编译使用 UTF-8，避免中文被系统默认编码搞乱（乱码）
+        encoding = "UTF-8"
     }
 
     kotlinOptions {
         jvmTarget = "17"
+        // 让 Kotlin 编译器强制按 UTF-8 读取源码，防止中文乱码
+        freeCompilerArgs += listOf("-Xutf8")
     }
 
     buildFeatures {

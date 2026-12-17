@@ -27,6 +27,9 @@ object NotificationHelper {
     const val CHANNEL_REMIND = "medcheck_remind"
     const val CHANNEL_DONE = "medcheck_done"
 
+    /** 已过时段仍未打卡时，每隔这么久升级一次震动提醒（毫秒） */
+    private const val OVERDUE_VIBRATE_MS = 5 * 60_000L
+
     const val ACTION_CHECK_IN = "com.medcheck.app.ACTION_CHECK_IN"
     const val ACTION_UNDO = "com.medcheck.app.ACTION_UNDO"
     const val EXTRA_SLOT_ID = "extra_slot_id"
@@ -36,22 +39,24 @@ object NotificationHelper {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_REMIND) == null) {
-            val ch = NotificationChannel(
-                CHANNEL_REMIND,
-                context.getString(R.string.notif_channel_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.notif_channel_desc)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 300)
-                setSound(null, null)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
-            }
-            nm.createNotificationChannel(ch)
+        val data = MedRepository.load(context.applicationContext)
+
+        // 提醒通道：震动按“震动提醒”开关控制；纯通知提醒，不产生铃声。
+        val ch = NotificationChannel(
+            CHANNEL_REMIND,
+            context.getString(R.string.notif_channel_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.notif_channel_desc)
+            enableVibration(data.vibrate)
+            if (data.vibrate) vibrationPattern = longArrayOf(0, 300)
+            setSound(null, null)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
+        nm.createNotificationChannel(ch)
+
         if (nm.getNotificationChannel(CHANNEL_DONE) == null) {
-            val ch = NotificationChannel(
+            val ch2 = NotificationChannel(
                 CHANNEL_DONE,
                 context.getString(R.string.notif_channel_done_name),
                 NotificationManager.IMPORTANCE_DEFAULT
@@ -61,7 +66,7 @@ object NotificationHelper {
                 setSound(null, null)
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
-            nm.createNotificationChannel(ch)
+            nm.createNotificationChannel(ch2)
         }
     }
 
@@ -133,11 +138,35 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(false)
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
             .setContentIntent(contentPi)
             .addAction(0, app.getString(R.string.notif_checkin), checkInPi)
 
-        NotificationManagerCompat.from(app).notify(notificationIdFor(slot.id, state.date), builder.build())
+        val nm = NotificationManagerCompat.from(app)
+        val id = notificationIdFor(slot.id, state.date)
+
+        // 已过时段（state.isOverdue）仍未打卡 → 每隔 OVERDUE_VIBRATE_MS 升级一次震动提醒。
+        // 具体做法：取消旧通知再重发，并关闭 onlyAlertOnce，让通知能再次震动/提示。
+        val escalateVibrate = state.isOverdue && shouldEscalateVibrate(app, slot.id, state.date)
+        if (escalateVibrate) {
+            builder.setOnlyAlertOnce(false)
+            nm.cancel(id)
+            nm.notify(id, builder.build())
+            saveEscalationTime(app, slot.id, state.date, System.currentTimeMillis())
+        } else {
+            builder.setOnlyAlertOnce(true)
+            nm.notify(id, builder.build())
+        }
+    }
+
+    private fun shouldEscalateVibrate(context: Context, slotId: String, date: String): Boolean {
+        val sp = context.getSharedPreferences("medcheck_vibe", Context.MODE_PRIVATE)
+        val last = sp.getLong(slotId + "#" + date, 0L)
+        return System.currentTimeMillis() - last >= OVERDUE_VIBRATE_MS
+    }
+
+    private fun saveEscalationTime(context: Context, slotId: String, date: String, t: Long) {
+        context.getSharedPreferences("medcheck_vibe", Context.MODE_PRIVATE)
+            .edit().putLong(slotId + "#" + date, t).apply()
     }
 
     /** 打卡成功后的回执通知（带“撤销”） */
