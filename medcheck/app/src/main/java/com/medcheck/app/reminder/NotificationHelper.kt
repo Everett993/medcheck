@@ -41,8 +41,18 @@ object NotificationHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val data = MedRepository.load(context.applicationContext)
+        // 渠道的声音/震动在创建后就固定了，改设置必须删掉重建才生效。
+        // 记录上次创建时的开关状态，变了就重建渠道。
+        val sp = context.getSharedPreferences("medcheck_channels", Context.MODE_PRIVATE)
+        val lastSig = sp.getString("remind_sig", null)
+        val newSig = "v=" + data.vibrate + ",s=" + data.sound
+        val needRebuild = lastSig != null && lastSig != newSig
 
-        // 提醒通道：震动按“震动提醒”开关控制；纯通知提醒，不产生铃声。
+        if (needRebuild) {
+            nm.deleteNotificationChannel(CHANNEL_REMIND)
+        }
+
+        // 提醒通道：高优先级 + 声音默认开启 + 震动按开关；锁屏上也会显示。
         val ch = NotificationChannel(
             CHANNEL_REMIND,
             context.getString(R.string.notif_channel_name),
@@ -51,10 +61,23 @@ object NotificationHelper {
             description = context.getString(R.string.notif_channel_desc)
             enableVibration(data.vibrate)
             if (data.vibrate) vibrationPattern = longArrayOf(0, 300)
-            setSound(null, null)
+            // 响铃：默认开启（改用系统默认提醒音），用户可在系统里改
+            if (data.sound) {
+                setSound(
+                    android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            } else {
+                setSound(null, null)
+            }
+            setBypassDnd(false)
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(ch)
+        sp.edit().putString("remind_sig", newSig).apply()
 
         if (nm.getNotificationChannel(CHANNEL_DONE) == null) {
             val ch2 = NotificationChannel(
@@ -144,6 +167,7 @@ object NotificationHelper {
         // 锁屏全屏打卡：手机锁屏时到点直接弹出打卡界面，不解锁就能点（解锁状态则由系统降级为普通通知）
         if (data.fullScreenCheckIn) {
             builder.setFullScreenIntent(fullScreenPendingIntent(app, slot.id, state.date, med?.id), true)
+            // MIUI 部分机型需要通知带 CATEGORY_CALL 之外的高优先级类别才肯弹全屏；保持 CATEGORY_REMINDER + 高优先级即可
         }
 
         val nm = NotificationManagerCompat.from(app)

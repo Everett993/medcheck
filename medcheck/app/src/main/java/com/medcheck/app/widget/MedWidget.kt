@@ -38,14 +38,14 @@ import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 
 /**
- * 桌面小组件：直接显示今天每个时段的状态，点一下就能打卡 / 撤销，不用打开 App。
+ * 桌面大卡片：直接显示今天每个时段的状态，点卡片上的「打卡」大按钮就能打卡 / 撤销，不用打开 App。
  * 每次刷新（到点、打卡、设置变更）都从 [MedRepository] 重新读取当前数据并渲染。
  */
 class MedWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
 
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
+override suspend fun provideGlance(context: Context, id: GlanceId) {
         val data = MedRepository.load(context)
         // provideContent 的 lambda 会在数据变化时重新组合，这里用 remember 保证只读一次
         provideContent {
@@ -66,7 +66,7 @@ private fun WidgetContent(states: List<com.medcheck.app.data.SlotDayState>, medN
             .fillMaxSize()
             .background(bg)
             .cornerRadius(20.dp)
-            .padding(12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
@@ -74,22 +74,22 @@ private fun WidgetContent(states: List<com.medcheck.app.data.SlotDayState>, medN
         ) {
             Text(
                 text = "药记",
-                style = TextStyle(color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             )
             Spacer(GlanceModifier.width(8.dp))
             val done = states.count { it.isDone }
             Text(
                 text = "今日 $done/${states.size}",
-                style = TextStyle(color = muted, fontSize = 12.sp)
+                style = TextStyle(color = muted, fontSize = 13.sp)
             )
         }
-        Spacer(GlanceModifier.height(6.dp))
+        Spacer(GlanceModifier.height(8.dp))
         if (states.isEmpty()) {
-            Text(text = "还没有设置时段，打开 App 添加", style = TextStyle(color = muted, fontSize = 12.sp))
+            Text(text = "还没有设置时段，打开 App 添加", style = TextStyle(color = muted, fontSize = 13.sp))
         } else {
             states.take(4).forEach { state ->
                 SlotRow(state, medNames)
-                Spacer(GlanceModifier.height(4.dp))
+                if (state != states.take(4).last()) Spacer(GlanceModifier.height(6.dp))
             }
         }
     }
@@ -120,7 +120,7 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
             .fillMaxWidth()
             .background(bgColor)
             .cornerRadius(14.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
             .clickable(click),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -128,21 +128,21 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = state.slot.name,
-                    style = TextStyle(color = fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 )
                 Spacer(GlanceModifier.width(6.dp))
                 Text(
                     text = TimeLogic.fmtMin(state.slot.startMin) + "–" + TimeLogic.fmtMin(state.slot.endMin),
-                    style = TextStyle(color = muted, fontSize = 11.sp)
+                    style = TextStyle(color = muted, fontSize = 12.sp)
                 )
             }
-            Text(text = medText, style = TextStyle(color = muted, fontSize = 12.sp))
+            Text(text = medText, style = TextStyle(color = muted, fontSize = 13.sp))
         }
         Text(
             text = when {
                 state.isDone -> "✓ " + (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
                 state.isOverdue -> "补打卡"
-                else -> "打卡"
+                else -> "打卡 ▸"
             },
             style = TextStyle(
                 color = when {
@@ -150,9 +150,10 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
                     state.isOverdue -> ColorProvider(android.graphics.Color.parseColor("#FF8A80"))
                     else -> fg
                 },
-                fontSize = 15.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
-            )
+            ),
+            modifier = GlanceModifier.padding(start = 8.dp)
         )
     }
 }
@@ -162,7 +163,9 @@ private val SLOT_ID_KEY = ActionParameters.Key<String>("slot_id")
 class CheckInCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val slotId = parameters[SLOT_ID_KEY] ?: return
+        // 点大卡片打卡：更新卡片状态后，如需拍照/语音确认会自动跳到确认界面
         WidgetUpdater.checkIn(context, slotId)
+        WidgetUpdater.updateAll(context)
     }
 }
 

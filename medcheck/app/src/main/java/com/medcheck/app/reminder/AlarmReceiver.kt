@@ -25,49 +25,61 @@ class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        when (intent.action) {
-            ACTION_FAMILY_CHECK -> {
-                // 到点 + 容忍分钟：仍未打卡则提醒家人
-                val slotId = intent.getStringExtra(EXTRA_SLOT_ID) ?: return
-                val date = intent.getStringExtra(EXTRA_DATE) ?: return
-                val data = MedRepository.load(app)
-                val slot = data.slots.firstOrNull { it.id == slotId } ?: return
-                if (data.familyPushEnabled && data.familyPushToken.isNotBlank()) {
-                    if (MedRepository.findRecord(app, date, slotId) == null) {
-                        val med = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
-                        val medText = if (med != null) med.name + (if (med.dose.isNotBlank()) " " + med.dose else "") else ""
-                        FamilyPusher.pushUncheckin(
-                            app, slotId, date, slot.name,
-                            TimeLogic.fmtMin(slot.startMin), medText
-                        )
+        // MIUI/Doze 下广播可能在 CPU 休眠时到达：先拿一个短暂的 WakeLock 保证处理完成
+        val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "medcheck:alarm")
+        try {
+            wl.acquire(30_000L)
+        } catch (e: Exception) {
+            // 某些 ROM 拒绝 WakeLock 也不影响主流程
+        }
+        try {
+            when (intent.action) {
+                ACTION_FAMILY_CHECK -> {
+                    // 到点 + 容忍分钟：仍未打卡则提醒家人
+                    val slotId = intent.getStringExtra(EXTRA_SLOT_ID) ?: return
+                    val date = intent.getStringExtra(EXTRA_DATE) ?: return
+                    val data = MedRepository.load(app)
+                    val slot = data.slots.firstOrNull { it.id == slotId } ?: return
+                    if (data.familyPushEnabled && data.familyPushToken.isNotBlank()) {
+                        if (MedRepository.findRecord(app, date, slotId) == null) {
+                            val med = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
+                            val medText = if (med != null) med.name + (if (med.dose.isNotBlank()) " " + med.dose else "") else ""
+                            FamilyPusher.pushUncheckin(
+                                app, slotId, date, slot.name,
+                                TimeLogic.fmtMin(slot.startMin), medText
+                            )
+                        }
+                    }
+                }
+
+                ACTION_SLOT_ALARM -> {
+                    val active = NotificationHelper.refreshActiveNotifications(app)
+                    WidgetUpdater.updateAll(app)
+                    if (active) {
+                        // 有未打卡的，安排每分钟复查；否则停掉
+                        AlarmScheduler.scheduleMinuteTick(app)
+                    }
+                    // 为该时段重新安排“明天同一时刻”（今天这条已触发）
+                    val slotId = intent.getStringExtra(EXTRA_SLOT_ID) ?: return
+                    val today = TimeLogic.today()
+                    val data = MedRepository.load(app)
+                    val slot = data.slots.firstOrNull { it.id == slotId } ?: return
+                    AlarmScheduler.rescheduleAll(app)
+                }
+
+                ACTION_MINUTE_TICK -> {
+                    val active = NotificationHelper.refreshActiveNotifications(app)
+                    WidgetUpdater.updateAll(app)
+                    if (active) {
+                        AlarmScheduler.scheduleMinuteTick(app)
+                    } else {
+                        AlarmScheduler.cancelMinuteTick(app)
                     }
                 }
             }
-
-            ACTION_SLOT_ALARM -> {
-                val active = NotificationHelper.refreshActiveNotifications(app)
-                WidgetUpdater.updateAll(app)
-                if (active) {
-                    // 有未打卡的，安排每分钟复查；否则停掉
-                    AlarmScheduler.scheduleMinuteTick(app)
-                }
-                // 为该时段重新安排“明天同一时刻”（今天这条已触发）
-                val slotId = intent.getStringExtra(EXTRA_SLOT_ID) ?: return
-                val today = TimeLogic.today()
-                val data = MedRepository.load(app)
-                val slot = data.slots.firstOrNull { it.id == slotId } ?: return
-                AlarmScheduler.rescheduleAll(app)
-            }
-
-            ACTION_MINUTE_TICK -> {
-                val active = NotificationHelper.refreshActiveNotifications(app)
-                WidgetUpdater.updateAll(app)
-                if (active) {
-                    AlarmScheduler.scheduleMinuteTick(app)
-                } else {
-                    AlarmScheduler.cancelMinuteTick(app)
-                }
-            }
+        } finally {
+            runCatching { if (wl.isHeld) wl.release() }
         }
     }
 }

@@ -22,7 +22,7 @@ data class AppData(
     val records: List<CheckIn> = emptyList(),
     val keepReminderAfterWindow: Boolean = true,
     val vibrate: Boolean = true,
-    val sound: Boolean = false,
+    val sound: Boolean = true,
     val useAlarmClock: Boolean = false,
     val reminderAtStart: Boolean = true,
     /** 锁屏时是否全屏弹出打卡界面（Android 14+ 需授予"闹钟和提醒"特殊权限） */

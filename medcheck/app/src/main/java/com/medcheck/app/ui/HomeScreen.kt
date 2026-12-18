@@ -670,6 +670,28 @@ private fun SettingsTab(data: AppData) {
     ) {
         item { Text("权限与提醒设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
 
+        // 小米/MIUI 专用：锁屏显示 + 后台弹出 + 自启动三个权限必须在系统设置里手动打开，
+        // 否则到点只有一条通知，锁屏弹不出打卡界面，铃声/震动也可能被拦截。
+        item {
+            val isMiui = remember {
+                Build.MANUFACTURER.contains("xiaomi", ignoreCase = true) ||
+                    Build.MANUFACTURER.contains("redmi", ignoreCase = true)
+            }
+            SettingCard(title = if (isMiui) "小米手机必须开的 3 个权限" else "提醒被拦截？锁屏/后台权限", done = false) {
+                Text(
+                    if (isMiui)
+                        "小米手机到点只响一下通知、锁屏弹不出来？是 MIUI 拦的。\n\n请点下面按钮，在应用详情里把这三项都设为\"允许\"：\n1️⃣ 锁屏显示\n2️⃣ 后台弹出界面\n3️⃣ 显示悬浮窗\n\n再回到\"省电策略\"选\"无限制\"，并打开\"自启动\"。这样到点才会亮屏、响铃并弹出全屏打卡。"
+                    else
+                        "如果到点只有一条通知、锁屏不弹出：在应用详情里把\"锁屏显示\"\"后台弹出界面\"\"显示悬浮窗\"都设为允许，省电策略选\"无限制\"。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = { openAppDetailsSettings(context) }, shape = RoundedCornerShape(14.dp)) {
+                    Text("去应用详情开启")
+                }
+            }
+        }
+
         item {
             SettingCard(title = "通知权限", done = hasNotifPermission) {
                 if (hasNotifPermission) {
@@ -1093,4 +1115,18 @@ private fun openExactAlarmSettings(context: Context) {
     val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + app.packageName))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { app.startActivity(intent) }
+}
+
+/** 跳到本应用的系统"应用详情"页（MIUI 在这里开 锁屏显示/后台弹出/悬浮窗/自启动/省电策略） */
+private fun openAppDetailsSettings(context: Context) {
+    val app = context.applicationContext
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.packageName))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { app.startActivity(intent) }
+        .onFailure {
+            // 极少数 ROM 不支持时退回应用列表
+            runCatching {
+                app.startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
 }
