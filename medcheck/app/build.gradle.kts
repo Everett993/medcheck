@@ -13,8 +13,8 @@ android {
         applicationId = "com.medcheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.8"
+        versionCode = 9
+        versionName = "1.9"
         // App 名称自动带上版本号（如"药记 v1.5"），升版本只改上面的 versionName
         resValue("string", "app_name", "药记 v${versionName}")
     }

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -73,6 +77,7 @@ import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.reminder.AlarmScheduler
+import com.medcheck.app.reminder.EvidenceStore
 import com.medcheck.app.reminder.NotificationHelper
 import com.medcheck.app.update.SelfUpdater
 import com.medcheck.app.widget.MedWidgetReceiver
@@ -831,17 +836,64 @@ private fun MedicineDialog(
 
 @Composable
 private fun HistoryTab(data: AppData) {
+    val context = LocalContext.current
     val records = data.records.sortedByDescending { it.doneAt }
+    // 正在查看大图的照片佐证文件名
+    var viewPhoto by remember { mutableStateOf<String?>(null) }
+    // 正在播放的录音文件名（同一时刻只播一条）
+    var playingVoice by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+
+    // 离开页面或切换播放时释放播放器
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
+    fun playVoice(fileName: String) {
+        // 再点一次=停止
+        if (playingVoice == fileName) {
+            player?.release(); player = null; playingVoice = null
+            return
+        }
+        player?.release()
+        player = runCatching {
+            android.media.MediaPlayer().apply {
+                setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(EvidenceStore.file(context, fileName).absolutePath)
+                setOnCompletionListener {
+                    playingVoice = null
+                    it.release()
+                    player = null
+                }
+                prepare()
+                start()
+            }
+        }.getOrNull()
+        playingVoice = if (player != null) fileName else null
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item { Text("历史记录", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item { Text("带 📷/🎤 的记录可以点开查看当时的照片或回放录音（保留 " + data.evidenceDays + " 天，到期自动删除，记录本身永久保留）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (records.isEmpty()) {
             item { Text("还没有记录。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         items(records, key = { it.id }) { r ->
+            val hasPhoto = r.evidenceKind == EvidenceKind.PHOTO.name && r.evidenceFile.isNotBlank() &&
+                EvidenceStore.file(context, r.evidenceFile).exists()
+            val hasVoice = r.evidenceKind == EvidenceKind.VOICE.name && r.evidenceFile.isNotBlank() &&
+                EvidenceStore.file(context, r.evidenceFile).exists()
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -851,9 +903,42 @@ private fun HistoryTab(data: AppData) {
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 照片佐证：直接显示缩略图，点击看大图
+                    if (hasPhoto) {
+                        val bmp = remember(r.evidenceFile) {
+                            runCatching {
+                                android.graphics.BitmapFactory.decodeFile(
+                                    EvidenceStore.file(context, r.evidenceFile).absolutePath
+                                )
+                            }.getOrNull()
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "打卡照片",
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewPhoto = r.evidenceFile },
+                                contentScale = ContentScale.Crop
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${r.slotName} · ${r.medName}" + evidenceLabel(r.evidenceKind), fontWeight = FontWeight.Medium)
                         if (r.medDose.isNotBlank()) Text(r.medDose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (hasVoice) {
+                            Text(
+                                if (playingVoice == r.evidenceFile) "⏹ 停止回放" else "▶ 回放录音",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .clickable { playVoice(r.evidenceFile) }
+                            )
+                        }
                     }
                     Text(
                         "${r.date} ${TimeLogic.fmtTime(r.doneAt)}",
@@ -863,6 +948,34 @@ private fun HistoryTab(data: AppData) {
                 }
             }
         }
+    }
+
+    // 照片大图查看
+    viewPhoto?.let { fileName ->
+        val bmp = remember(fileName) {
+            runCatching {
+                android.graphics.BitmapFactory.decodeFile(EvidenceStore.file(context, fileName).absolutePath)
+            }.getOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = { viewPhoto = null },
+            confirmButton = {
+                TextButton(onClick = { viewPhoto = null }) { Text("关闭") }
+            },
+            title = { Text("当时的照片") },
+            text = {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "打卡照片大图",
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = ContentScale.FillWidth
+                    )
+                } else {
+                    Text("照片已过期删除（保留 ${data.evidenceDays} 天）")
+                }
+            }
+        )
     }
 }
 
