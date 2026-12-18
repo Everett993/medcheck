@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -90,13 +94,28 @@ fun HomeScreen() {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { TopAppBar(title = { Text("药记") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("药记", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = {}, label = { Text("今天") })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = {}, label = { Text("药品") })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = {}, label = { Text("历史") })
-                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = {}, label = { Text("设置") })
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp
+            ) {
+                val tabs = listOf("今天" to "🏠", "药品" to "💊", "历史" to "🕓", "设置" to "⚙️")
+                tabs.forEachIndexed { i, (label, emoji) ->
+                    NavigationBarItem(
+                        selected = tab == i,
+                        onClick = { tab = i },
+                        icon = { Text(emoji, fontSize = 22.sp) },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -126,36 +145,49 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
+            // 今日进度：橙色渐变大卡（参考国内健康类 App 的头部主卡）
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 shape = RoundedCornerShape(26.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
+                        ),
+                        shape = RoundedCornerShape(26.dp)
+                    )
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("今日进度", style = MaterialTheme.typography.labelLarge)
+                        Text("今日进度", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.9f))
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "$progress / ${states.size}",
                             style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
                     }
-                    // 圆形进度环（iOS 风格简洁）
+                    // 圆形进度
                     Box(
                         modifier = Modifier
                             .size(64.dp)
                             .clip(RoundedCornerShape(32.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                            .background(Color.White.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             if (states.isEmpty()) "0%" else "${(progress * 100 / states.size)}%",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -174,16 +206,11 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                         "今天全部完成，真棒！"
                     else -> "今天没有安排"
                 }
-                val statusColor = if (primary != null && primary.isDue || primary != null) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                }
                 Text(
                     statusText,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = statusColor
+                    color = Color.White.copy(alpha = 0.95f)
                 )
             }
         }
@@ -226,7 +253,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
     val container = when {
         state.isDone -> MaterialTheme.colorScheme.surfaceVariant
         state.isOverdue -> MaterialTheme.colorScheme.errorContainer
-        state.isDue -> MaterialTheme.colorScheme.primaryContainer
+        state.isDue -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.surface
     }
     val statusColor = when {
@@ -234,10 +261,15 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
         state.isDone -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.onSurface
     }
+    // 待打卡的时段卡片加一圈醒目橙色描边
+    val cardBorder: BorderStroke? = if (state.isDue && !state.isDone) {
+        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+    } else null
     Card(
         colors = CardDefaults.cardColors(containerColor = container),
         shape = RoundedCornerShape(22.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = cardBorder
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -451,7 +483,7 @@ private fun MedicinesTab(data: AppData) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // ===================== 时段与用药 =====================
-        item { Text("时段与用药", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item { Text("⏰ 时段与用药", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
         item { Text("每天几点吃药/打针，在这里添加和编辑", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(data.slots, key = { "slot_" + it.id }) { slot ->
             Card(
@@ -463,6 +495,22 @@ private fun MedicinesTab(data: AppData) {
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 左侧时间徽章：时间一眼可见
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            TimeLogic.fmtMin(slot.startMin),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(slot.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         val medName = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name } ?: "到点再选药"
@@ -487,7 +535,7 @@ private fun MedicinesTab(data: AppData) {
         // ===================== 药品列表 =====================
         item {
             Spacer(Modifier.height(8.dp))
-            Text("药品列表", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("💊 药品列表", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
         item {
             Button(
@@ -511,7 +559,10 @@ private fun MedicinesTab(data: AppData) {
                         modifier = Modifier
                             .size(46.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            .background(
+                                if (med.kind == MedKind.INJECTION) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.primaryContainer
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
