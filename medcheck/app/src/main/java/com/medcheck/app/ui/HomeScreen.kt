@@ -193,7 +193,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
         if (states.isEmpty()) {
             item {
                 Text(
-                    "还没有设置时段，去「设置」里添加。",
+                    "还没有设置时段，去「药品」页添加。",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -222,7 +222,6 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
     val med = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
     val rec = state.checkIn
     var showEvidenceDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
 
     val container = when {
         state.isDone -> MaterialTheme.colorScheme.surfaceVariant
@@ -285,10 +284,6 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                         color = statusColor
                     )
                 }
-                // 卡片上的小编辑入口：方便直接改时间/药品，主按钮仍是打卡
-                TextButton(onClick = { showEditDialog = true }) {
-                    Text("编辑", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                }
             }
             Spacer(Modifier.height(12.dp))
             if (state.isDone) {
@@ -344,28 +339,23 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
             onDismiss = { showEvidenceDialog = false }
         )
     }
-
-    if (showEditDialog) {
-        SlotEditDialog(
-            slot = slot,
-            medicines = data.medicines,
-            onDismiss = { showEditDialog = false }
-        )
-    }
 }
 
 // ===================== 时段编辑（卡片一键编辑：时间 + 药品） =====================
 
-/** 卡片上的一键编辑弹窗：在这一处同时改「几点吃」和「吃什么药」，主打卡按钮不受影响。 */
+/** 一个弹窗改完一个时段：名称、几点吃（开始/结束）、吃什么药。保存一次生效。 */
 @Composable
 private fun SlotEditDialog(
     slot: DoseSlot,
     medicines: List<Medicine>,
+    onSave: (String, Int, Int, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     var nameEdit by remember(slot.id) { mutableStateOf(slot.name) }
-    val boundMed = slot.defaultMedId?.let { id -> medicines.firstOrNull { it.id == id } }
+    var startMin by remember(slot.id) { mutableStateOf(slot.startMin) }
+    var endMin by remember(slot.id) { mutableStateOf(slot.endMin) }
+    var medIdEdit by remember(slot.id) { mutableStateOf(slot.defaultMedId) }
+    val boundMed = medIdEdit?.let { id -> medicines.firstOrNull { it.id == id } }
     var showMedPicker by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -381,25 +371,15 @@ private fun SlotEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TimeButton("开始时间", slot.startMin) { newMin ->
-                        MedRepository.updateSlot(context, slot.copy(startMin = newMin))
-                        afterChange(context)
-                    }
-                    TimeButton("结束时间", slot.endMin) { newMin ->
-                        MedRepository.updateSlot(context, slot.copy(endMin = newMin))
-                        afterChange(context)
-                    }
+                    TimeButton("开始", startMin, Modifier.weight(1f)) { startMin = it }
+                    TimeButton("结束", endMin, Modifier.weight(1f)) { endMin = it }
                 }
-                // 绑定药品：直接在这一处选，不用跳去"药品"页
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("吃什么：", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { showMedPicker = true }) {
-                        Text(
-                            boundMed?.name ?: "未绑定药品",
-                            color = if (boundMed != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                // 吃什么药：已登记过的直接选（自动查重），没有的再"自定义新增"
+                OutlinedButton(onClick = { showMedPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "吃什么药：" + (boundMed?.name ?: "未选（到点再选）"),
+                        color = if (boundMed != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 if (boundMed != null) {
                     Text(
@@ -413,8 +393,7 @@ private fun SlotEditDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                MedRepository.updateSlot(context, slot.copy(name = nameEdit.trim().ifBlank { slot.name }))
-                afterChange(context)
+                onSave(nameEdit.trim().ifBlank { slot.name }, startMin, endMin, medIdEdit)
                 onDismiss()
             }) { Text("保存") }
         },
@@ -430,16 +409,14 @@ private fun SlotEditDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
-                        MedRepository.updateSlot(context, slot.copy(defaultMedId = null))
                         showMedPicker = false
-                        afterChange(context)
+                        medIdEdit = null
                     }) { Text("不绑定（到点再选）") }
                     medicines.forEach { med ->
                         OutlinedButton(
                             onClick = {
-                                MedRepository.updateSlot(context, slot.copy(defaultMedId = med.id))
                                 showMedPicker = false
-                                afterChange(context)
+                                medIdEdit = med.id
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -463,14 +440,55 @@ private fun SlotEditDialog(
 private fun MedicinesTab(data: AppData) {
     val context = LocalContext.current
     var showAdd by remember { mutableStateOf(false) }
+    var pendingName by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<MedicineEditRequest?>(null) }
+    var editingSlot by remember { mutableStateOf<DoseSlot?>(null) }
+    var addingSlot by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { Text("药品列表", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        // ===================== 时段与用药 =====================
+        item { Text("时段与用药", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        item { Text("每天几点吃药/打针，在这里添加和编辑", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(data.slots, key = { "slot_" + it.id }) { slot ->
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(slot.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        val medName = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name } ?: "到点再选药"
+                        Text(
+                            TimeLogic.fmtMin(slot.startMin) + " – " + TimeLogic.fmtMin(slot.endMin) + " · " + medName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { editingSlot = slot }) { Text("编辑") }
+                }
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = { addingSlot = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text("＋ 添加时段") }
+        }
+
+        // ===================== 药品列表 =====================
+        item {
+            Spacer(Modifier.height(8.dp))
+            Text("药品列表", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
         item {
             Button(
                 onClick = { showAdd = true },
@@ -517,7 +535,7 @@ private fun MedicinesTab(data: AppData) {
                         if (med.note.isNotBlank()) Text(med.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { editing = MedicineEditRequest(med) }) { Text("编辑") }
-                    TextButton(onClick = { MedRepository.deleteMedicine(context, med.id) }) {
+                    TextButton(onClick = { pendingName = med.name }) {
                         Text("删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -526,24 +544,29 @@ private fun MedicinesTab(data: AppData) {
         if (data.medicines.isEmpty()) {
             item {
                 Text(
-                    "还没有药品。先在「设置 → 时段与用药」里配好时段，再回来添加每个时段要吃的药。",
+                    "还没有药品。先添加药品，再在上方时段里选择每个时段吃哪种。",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
     }
 
+    // 添加药品：输入名字后先查重，有同名/近名 → 弹选择，没有才进自定义表单
     if (showAdd) {
-        MedicineDialog(
-            initial = null,
+        NameCheckDialog(
+            medicines = data.medicines,
             onDismiss = { showAdd = false },
-            onConfirm = { name, kind, dose, note ->
-                MedRepository.addMedicine(context, name, kind, dose, note)
+            onUseExisting = { med ->
                 showAdd = false
-                WidgetUpdater.updateAll(context)
+                android.widget.Toast.makeText(context, "已有「${med.name}」，直接选用了", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onCustom = { name ->
+                showAdd = false
+                pendingName = name
             }
         )
     }
+    // 编辑药品
     editing?.let { req ->
         MedicineDialog(
             initial = req.med,
@@ -555,17 +578,98 @@ private fun MedicinesTab(data: AppData) {
             }
         )
     }
+
+    // 编辑时段：一个弹窗改完名称+时间+药品
+    editingSlot?.let { slot ->
+        SlotEditDialog(
+            slot = slot,
+            medicines = data.medicines,
+            onSave = { name, startMin, endMin, medId ->
+                MedRepository.updateSlot(context, slot.copy(name = name, startMin = startMin, endMin = endMin, defaultMedId = medId))
+                afterChange(context)
+            },
+            onDismiss = { editingSlot = null }
+        )
+    }
+    if (addingSlot) {
+        SlotEditDialog(
+            slot = DoseSlot(id = "s_" + System.currentTimeMillis(), name = "新时段", startMin = 12 * 60, endMin = 14 * 60),
+            medicines = data.medicines,
+            onSave = { name, startMin, endMin, medId ->
+                MedRepository.addSlot(context, DoseSlot(id = "s_" + System.currentTimeMillis(), name = name, startMin = startMin, endMin = endMin, defaultMedId = medId))
+                afterChange(context)
+            },
+            onDismiss = { addingSlot = false }
+        )
+    }
+
+    // 删除药品需确认（防止误删已绑定的药）
+    pendingName?.let { name ->
+        AlertDialog(
+            onDismissRequest = { pendingName = null },
+            title = { Text("删除药品？") },
+            text = { Text("确定删除「$name」吗？\n历史打卡记录会保留。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    data.medicines.firstOrNull { it.name == name }?.let { MedRepository.deleteMedicine(context, it.id) }
+                    pendingName = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingName = null }) { Text("取消") } }
+        )
+    }
 }
 
 private data class MedicineEditRequest(val med: com.medcheck.app.data.Medicine)
 
+/** 添加药品前先查重：输入名字后列出已有近似药品供直接选用，没有匹配才进自定义表单。 */
+@Composable
+private fun NameCheckDialog(
+    medicines: List<Medicine>,
+    onDismiss: () -> Unit,
+    onUseExisting: (Medicine) -> Unit,
+    onCustom: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    val matches = if (name.isBlank()) emptyList() else medicines.filter { it.name.contains(name.trim()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加药品") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("药品名称（如：二甲双胍）") },
+                    singleLine = true
+                )
+                if (matches.isNotEmpty()) {
+                    Text("已有以下药品，可以直接选用：", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    matches.take(3).forEach { med ->
+                        OutlinedButton(
+                            onClick = { onUseExisting(med) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(med.name + if (med.dose.isNotBlank()) " · ${med.dose}" else "") }
+                    }
+                }
+                TextButton(onClick = { if (name.isNotBlank()) onCustom(name.trim()) }) {
+                    Text(if (matches.isEmpty()) "没有匹配，自定义添加「${name.trim()}」" else "仍要自定义添加")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
 @Composable
 private fun MedicineDialog(
     initial: com.medcheck.app.data.Medicine?,
+    presetName: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (String, MedKind, String, String) -> Unit
 ) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var name by remember { mutableStateOf(initial?.name ?: presetName ?: "") }
     var kind by remember { mutableStateOf(initial?.kind ?: MedKind.PILL) }
     var dose by remember { mutableStateOf(initial?.dose ?: "") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
@@ -877,23 +981,6 @@ private fun SettingsTab(data: AppData) {
             }
         }
 
-        item { Text("时段与用药", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-        items(data.slots, key = { it.id }) { slot ->
-            SlotSettingRow(slot, data)
-        }
-        item {
-            OutlinedButton(onClick = {
-                val newSlot = DoseSlot(
-                    id = "s_" + System.currentTimeMillis(),
-                    name = "新时段",
-                    startMin = 12 * 60,
-                    endMin = 14 * 60
-                )
-                MedRepository.addSlot(context, newSlot)
-                afterChange(context)
-            }, shape = RoundedCornerShape(14.dp)) { Text("＋ 添加时段") }
-        }
-
         item {
             OutlinedButton(
                 onClick = {
@@ -947,102 +1034,9 @@ private fun SwitchSetting(title: String, desc: String, checked: Boolean, onChang
 }
 
 @Composable
-private fun SlotSettingRow(slot: DoseSlot, data: AppData) {
+private fun TimeButton(label: String, minOfDay: Int, modifier: Modifier = Modifier, onPicked: (Int) -> Unit) {
     val context = LocalContext.current
-    var showMedPicker by remember { mutableStateOf(false) }
-    var showEdit by remember { mutableStateOf(false) }
-    var nameEdit by remember(slot.id) { mutableStateOf(slot.name) }
-    val medName = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name } ?: "未绑定药品"
-
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(slot.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        TimeLogic.fmtMin(slot.startMin) + " – " + TimeLogic.fmtMin(slot.endMin) + " · " + medName,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                TextButton(onClick = { showEdit = !showEdit }) { Text("编辑") }
-            }
-            if (showEdit) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = nameEdit,
-                        onValueChange = { nameEdit = it },
-                        label = { Text("时段名称") },
-                        singleLine = true
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TimeButton("开始", slot.startMin) { newMin ->
-                            MedRepository.updateSlot(context, slot.copy(startMin = newMin))
-                            afterChange(context)
-                        }
-                        TimeButton("结束", slot.endMin) { newMin ->
-                            MedRepository.updateSlot(context, slot.copy(endMin = newMin))
-                            afterChange(context)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            MedRepository.updateSlot(context, slot.copy(name = nameEdit.trim().ifBlank { slot.name }))
-                            showEdit = false
-                            afterChange(context)
-                        }) { Text("保存名称") }
-                        OutlinedButton(onClick = { showMedPicker = true }) { Text("绑定药品") }
-                        OutlinedButton(onClick = {
-                            MedRepository.deleteSlot(context, slot.id)
-                            afterChange(context)
-                        }) { Text("删除时段") }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showMedPicker) {
-        AlertDialog(
-            onDismissRequest = { showMedPicker = false },
-            title = { Text("给「${slot.name}」绑定药品") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        MedRepository.updateSlot(context, slot.copy(defaultMedId = null))
-                        showMedPicker = false
-                        afterChange(context)
-                    }) { Text("不绑定（到点再选）") }
-                    data.medicines.forEach { med ->
-                        OutlinedButton(
-                            onClick = {
-                                MedRepository.updateSlot(context, slot.copy(defaultMedId = med.id))
-                                showMedPicker = false
-                                afterChange(context)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(med.name + if (med.dose.isNotBlank()) " · ${med.dose}" else "")
-                        }
-                    }
-                    if (data.medicines.isEmpty()) {
-                        Text("还没有药品，请到「药品」页面添加。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { showMedPicker = false }) { Text("关闭") } }
-        )
-    }
-}
-
-@Composable
-private fun TimeButton(label: String, minOfDay: Int, onPicked: (Int) -> Unit) {
-    val context = LocalContext.current
-    OutlinedButton(onClick = {
+    OutlinedButton(modifier = modifier, onClick = {
         TimePickerDialog(
             context,
             { _, hour, minute -> onPicked(hour * 60 + minute) },
