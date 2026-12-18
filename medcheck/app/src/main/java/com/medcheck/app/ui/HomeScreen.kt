@@ -52,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,9 +74,11 @@ import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.NotificationHelper
+import com.medcheck.app.update.SelfUpdater
 import com.medcheck.app.widget.MedWidgetReceiver
 import com.medcheck.app.widget.WidgetUpdater
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +93,50 @@ fun HomeScreen() {
             delay(60_000)
             nowMillis = System.currentTimeMillis()
         }
+    }
+
+    // 启动时自动检查新版本（静默，发现新版才弹窗询问）
+    var pendingUpdate by remember { mutableStateOf<SelfUpdater.UpdateInfo?>(null) }
+    var autoUpdating by remember { mutableStateOf(false) }
+    val updateScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        val info = SelfUpdater.fetchLatest(SelfUpdater.currentVersionName(context))
+        if (info != null) pendingUpdate = info
+    }
+    pendingUpdate?.let { info ->
+        AlertDialog(
+            onDismissRequest = { if (!autoUpdating) pendingUpdate = null },
+            title = { Text("发现新版本 v${info.versionName}") },
+            text = {
+                Text(
+                    if (autoUpdating) "正在下载更新，请稍候…（约 12MB）"
+                    else "是否下载并安装更新？下载完成后会弹出系统安装界面，点\"安装\"即可。"
+                )
+            },
+            confirmButton = {
+                if (!autoUpdating) {
+                    TextButton(onClick = {
+                        autoUpdating = true
+                        updateScope.launch {
+                            val file = SelfUpdater.downloadApk(context, info)
+                            autoUpdating = false
+                            pendingUpdate = null
+                            if (file == null) return@launch
+                            if (!SelfUpdater.hasInstallPermission(context)) {
+                                SelfUpdater.openInstallPermissionSettings(context)
+                            } else {
+                                SelfUpdater.installApk(context, file)
+                            }
+                        }
+                    }) { Text("下载安装") }
+                }
+            },
+            dismissButton = {
+                if (!autoUpdating) {
+                    TextButton(onClick = { pendingUpdate = null }) { Text("暂不") }
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -983,6 +1030,32 @@ private fun SettingsTab(data: AppData) {
                 Button(onClick = { pinWidget(context) }, shape = RoundedCornerShape(14.dp)) {
                     Text("一键添加到桌面")
                 }
+            }
+        }
+
+        item { Text("应用更新", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        item {
+            val context = LocalContext.current
+            var updateStatus by remember { mutableStateOf("当前版本 v" + SelfUpdater.currentVersionName(context)) }
+            var updating by remember { mutableStateOf(false) }
+            // 有下载好的更新包待安装时（上一轮下载完但还没授权安装），按钮变为"安装更新"
+            val scope = rememberCoroutineScope()
+            SettingCard(title = "自动更新", done = false) {
+                Text(
+                    "新版本会自动检查，点按钮即可下载并安装，不用再找下载链接。首次安装需在系统设置里允许\"药记\"安装应用（只弹一次）。",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        updating = true
+                        scope.launch { SelfUpdater.checkAndInstall(context) { msg -> updateStatus = msg; if (msg.contains("✓") || msg.contains("失败") || msg.contains("安装")) updating = false } }
+                    },
+                    enabled = !updating,
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text(if (updating) "请稍候…" else "检查并安装更新") }
+                Spacer(Modifier.height(6.dp))
+                Text(updateStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 

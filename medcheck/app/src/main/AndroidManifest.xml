@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 精确闹钟：让"到点吃药"准时触发，不被系统休眠延迟（需在系统设置里授予"闹钟和提醒"权限） -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 应用内自动更新：下载新版本 APK 后弹系统安装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".App"

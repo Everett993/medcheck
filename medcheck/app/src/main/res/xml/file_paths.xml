@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 文件路径映射：把私有目录 filesDir/evidence 暴露给 FileProvider，供相机写入佐证照片 -->
+<!-- 文件路径映射：把私有目录 filesDir/evidence 暴露给 FileProvider，供相机写入佐证照片；cacheDir/updates 供应用内更新安装 APK -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path
         name="evidence"
         path="evidence/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>
