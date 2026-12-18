@@ -45,9 +45,14 @@ class MedWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
 
-override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val data = MedRepository.load(context)
-        // provideContent 的 lambda 会在数据变化时重新组合，这里用 remember 保证只读一次
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        // MIUI/折叠屏（如小米 MIX Flip）上桌面进程可能先于应用进程拉起 receiver，
+        // 数据读取一旦抛异常整个小组件就显示"载入出现问题"，这里兜底成空数据渲染
+        val data = try {
+            MedRepository.load(context)
+        } catch (e: Exception) {
+            com.medcheck.app.data.MedRepository.empty()
+        }
         provideContent {
             val states = remember { TimeLogic.todayStates(data) }
             WidgetContent(states, data.medicines.associate { it.id to it.name })
@@ -178,4 +183,11 @@ class UndoCallback : ActionCallback {
 
 class MedWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = MedWidget()
+
+    // MIUI 有时只发 APPWIDGET_UPDATE 而不触发 Glance 的组合流程，
+    // 收到任何更新广播都主动刷新一次，保证小组件能载入内容
+    override fun onUpdate(context: Context, appWidgetManager: android.appwidget.AppWidgetManager, appWidgetIds: IntArray) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        WidgetUpdater.updateAll(context)
+    }
 }

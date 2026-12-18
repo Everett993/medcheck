@@ -88,6 +88,9 @@ object MedRepository {
         return _data.value
     }
 
+    /** 小组件兜底用：读不出数据时返回一份空白默认数据，避免整个组件渲染失败 */
+    fun empty(): AppData = AppData()
+
     private fun save(context: Context, data: AppData) {
         synchronized(lock) {
             _data.value = data

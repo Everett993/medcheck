@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.NotificationHelper
 import com.medcheck.app.ui.CheckInConfirmDialog
 import com.medcheck.app.widget.WidgetUpdater
+import kotlinx.coroutines.delay
 
 /**
  * 锁屏全屏打卡界面：到点提醒时，手机锁屏也会直接全屏弹出这个界面，
@@ -101,6 +103,15 @@ private fun LockCheckInScreen(
 
     val isInjection = med?.kind == MedKind.INJECTION
     var showEvidenceDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // 打卡成功的全屏反馈：非空时显示大 ✓ 提示，1.2 秒后自动关闭，让用户明确知道记上了
+    var doneMsg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
+    LaunchedEffect(doneMsg) {
+        if (doneMsg != null) {
+            delay(1200)
+            onClose()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -108,13 +119,33 @@ private fun LockCheckInScreen(
             .background(Color(0xE61F3B33)),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
+        if (doneMsg != null) {
+            // ===== 成功反馈页 =====
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(text = "✓", fontSize = 72.sp, color = Color(0xFF7CE0B9), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = doneMsg ?: "",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "记录已保存，可以放心锁屏了",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xCCFFFFFF)
+                )
+            }
+        } else {
+            // ===== 打卡操作页 =====
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
             Text(
                 text = if (isInjection) "💉" else "💊",
                 fontSize = 52.sp
@@ -152,7 +183,8 @@ private fun LockCheckInScreen(
                         } else {
                             MedRepository.checkIn(context, day, slot, med)
                             afterLockCheckIn(context)
-                            onClose()
+                            doneMsg = (if (isInjection) "打针已记录" else "吃药已记录") +
+                                (med?.let { " · " + it.name } ?: "")
                         }
                     }
                 },
@@ -187,6 +219,7 @@ private fun LockCheckInScreen(
                     fontSize = 18.sp
                 )
             }
+            }
         }
     }
 
@@ -203,8 +236,11 @@ private fun LockCheckInScreen(
                     )
                     afterLockCheckIn(context)
                     NotificationHelper.showDoneReceipt(context, record)
+                    // 拍照/语音确认也给出明确的成功反馈（同非强绑定路径）
+                    doneMsg = (if (isInjection) "打针已记录" else "吃药已记录") +
+                        (med?.let { " · " + it.name } ?: "") +
+                        (if (kind == EvidenceKind.PHOTO) "（拍照 ✓）" else "（语音 ✓）")
                 }
-                onClose()
             },
             onDismiss = { showEvidenceDialog = false }
         )

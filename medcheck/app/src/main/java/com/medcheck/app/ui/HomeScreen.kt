@@ -519,7 +519,10 @@ private fun SlotEditDialog(
 private fun MedicinesTab(data: AppData) {
     val context = LocalContext.current
     var showAdd by remember { mutableStateOf(false) }
-    var pendingName by remember { mutableStateOf<String?>(null) }
+    // 查重通过后要新建的药品名 → 弹出完整表单（名称/类型/剂量/备注），点保存才真正入库
+    var pendingNewMedName by remember { mutableStateOf<String?>(null) }
+    // 删除确认用的药品名
+    var pendingDeleteName by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<MedicineEditRequest?>(null) }
     var editingSlot by remember { mutableStateOf<DoseSlot?>(null) }
     var addingSlot by remember { mutableStateOf(false) }
@@ -633,7 +636,7 @@ private fun MedicinesTab(data: AppData) {
                         if (med.note.isNotBlank()) Text(med.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { editing = MedicineEditRequest(med) }) { Text("编辑") }
-                    TextButton(onClick = { pendingName = med.name }) {
+                    TextButton(onClick = { pendingDeleteName = med.name }) {
                         Text("删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -660,7 +663,21 @@ private fun MedicinesTab(data: AppData) {
             },
             onCustom = { name ->
                 showAdd = false
-                pendingName = name
+                pendingNewMedName = name
+            }
+        )
+    }
+    // 查重通过后的完整添加表单：填类型/剂量/备注，点「保存」才真正写入
+    pendingNewMedName?.let { preset ->
+        MedicineDialog(
+            initial = null,
+            presetName = preset,
+            onDismiss = { pendingNewMedName = null },
+            onConfirm = { name, kind, dose, note ->
+                MedRepository.addMedicine(context, name, kind, dose, note)
+                pendingNewMedName = null
+                WidgetUpdater.updateAll(context)
+                android.widget.Toast.makeText(context, "已保存「$name」", android.widget.Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -702,18 +719,18 @@ private fun MedicinesTab(data: AppData) {
     }
 
     // 删除药品需确认（防止误删已绑定的药）
-    pendingName?.let { name ->
+    pendingDeleteName?.let { name ->
         AlertDialog(
-            onDismissRequest = { pendingName = null },
+            onDismissRequest = { pendingDeleteName = null },
             title = { Text("删除药品？") },
             text = { Text("确定删除「$name」吗？\n历史打卡记录会保留。") },
             confirmButton = {
                 TextButton(onClick = {
                     data.medicines.firstOrNull { it.name == name }?.let { MedRepository.deleteMedicine(context, it.id) }
-                    pendingName = null
+                    pendingDeleteName = null
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { pendingName = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { pendingDeleteName = null }) { Text("取消") } }
         )
     }
 }
