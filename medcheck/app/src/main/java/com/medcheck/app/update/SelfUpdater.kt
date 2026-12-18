@@ -92,23 +92,76 @@ object SelfUpdater {
         return false
     }
 
-    /** 下载最新 APK 到私有缓存；直连失败自动换加速镜像 */
-    suspend fun downloadApk(context: Context, info: UpdateInfo): File? = withContext(Dispatchers.IO) {
+    /** 下载进度回调数据 */
+    data class DownloadProgress(
+        val downloadedBytes: Long = 0,
+        val totalBytes: Long = 0,
+        val bytesPerSec: Long = 0,
+        /** 直连=GitHub 直连，加速=gh-proxy 镜像 */
+        val source: String = ""
+    ) {
+        val percent: Int get() = if (totalBytes > 0) (downloadedBytes * 100 / totalBytes).toInt() else 0
+        val downloadedMB: String get() = String.format("%.1f", downloadedBytes / 1024.0 / 1024.0)
+        val totalMB: String get() = if (totalBytes > 0) String.format("%.1f", totalBytes / 1024.0 / 1024.0) else "?"
+        val speedMB: String get() = String.format("%.2f", bytesPerSec / 1024.0 / 1024.0)
+        /** 预计剩余秒数；速度为 0 时返回 -1 */
+        val etaSec: Long get() = if (bytesPerSec > 0 && totalBytes > downloadedBytes) (totalBytes - downloadedBytes) / bytesPerSec else -1
+    }
+
+    /** 下载最新 APK 到私有缓存；直连失败自动换加速镜像。
+     *  onProgress 每 0.3 秒回调一次进度（已下载 MB / 总 MB / 速度 / 来源 / 百分比）。 */
+    suspend fun downloadApk(
+        context: Context,
+        info: UpdateInfo,
+        onProgress: (suspend (DownloadProgress) -> Unit)? = null
+    ): File? = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, "update.apk")
         out.delete()
-        val candidates = listOf(info.url, PROXY + info.url)
-        for (u in candidates) {
+        val candidates = listOf("GitHub直连" to info.url, "加速镜像" to (PROXY + info.url))
+        for ((label, u) in candidates) {
             try {
                 val conn = URL(u).openConnection() as HttpURLConnection
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 60_000
                 conn.instanceFollowRedirects = true
                 if (conn.responseCode in 200..299) {
+                    val total = conn.contentLengthLong.let { if (it > 0) it else info.sizeBytes }
+                    var downloaded = 0L
+                    var lastReport = 0L
+                    val startedAt = System.currentTimeMillis()
+                    var lastDownloaded = 0L
+                    var lastTime = startedAt
+                    var speed = 0L
                     conn.inputStream.use { input ->
-                        out.outputStream().use { output -> input.copyTo(output) }
+                        out.outputStream().use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                output.write(buf, 0, n)
+                                downloaded += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastReport >= 300) {
+                                    // 用最近 1 秒左右的滑动窗口算速度，避免开头跳变
+                                    val dt = now - lastTime
+                                    if (dt >= 1000) {
+                                        speed = (downloaded - lastDownloaded) * 1000 / dt
+                                        lastDownloaded = downloaded
+                                        lastTime = now
+                                    } else if (speed == 0L && downloaded > 0) {
+                                        speed = downloaded * 1000 / (now - startedAt).coerceAtLeast(1)
+                                    }
+                                    onProgress?.invoke(DownloadProgress(downloaded, total, speed, label))
+                                    lastReport = now
+                                }
+                            }
+                        }
                     }
-                    if (out.length() > 1_000_000L) return@withContext out // 至少 1MB 才像是个完整 APK
+                    if (out.length() > 1_000_000L) {
+                        onProgress?.invoke(DownloadProgress(out.length(), out.length(), speed, label))
+                        return@withContext out // 至少 1MB 才像是个完整 APK
+                    }
                 }
             } catch (e: Exception) {
                 // 换下一个源重试
@@ -144,10 +197,14 @@ object SelfUpdater {
     }
 
     /**
-     * 一条龙：检查 → 下载 → 弹安装。
+     * 一条龙：检查 → 下载（带进度回调）→ 弹安装。
      * onResult 在主线程回调提示文字（成功/失败/进度说明）。
      */
-    suspend fun checkAndInstall(context: Context, onResult: (String) -> Unit) {
+    suspend fun checkAndInstall(
+        context: Context,
+        onResult: (String) -> Unit,
+        onProgress: (suspend (DownloadProgress) -> Unit)? = null
+    ) {
         val current = currentVersionName(context)
         onResult("正在检查更新…")
         val info = fetchLatest(current)
@@ -156,7 +213,11 @@ object SelfUpdater {
             return
         }
         onResult("发现新版本 v${info.versionName}，正在下载…")
-        val file = downloadApk(context, info)
+        val file = downloadApk(context, info) { p ->
+            onProgress?.invoke(p)
+            val eta = if (p.etaSec > 0) "，约剩 ${p.etaSec} 秒" else ""
+            onResult("正在下载 v${info.versionName}：${p.downloadedMB}/${p.totalMB}MB（${p.percent}%）· ${p.speedMB}MB/s · ${p.source}${eta}")
+        }
         if (file == null) {
             onResult("下载失败，请检查网络后重试")
             return

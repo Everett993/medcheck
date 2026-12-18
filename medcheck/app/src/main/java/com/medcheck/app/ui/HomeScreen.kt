@@ -104,6 +104,9 @@ fun HomeScreen() {
     // 启动时自动检查新版本（静默，发现新版才弹窗询问）
     var pendingUpdate by remember { mutableStateOf<SelfUpdater.UpdateInfo?>(null) }
     var autoUpdating by remember { mutableStateOf(false) }
+    // 下载进度（0f~1f）；null=没在下
+    var dlProgress by remember { mutableStateOf<Float?>(null) }
+    var dlDetail by remember { mutableStateOf("") }
     val updateScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         val info = SelfUpdater.fetchLatest(SelfUpdater.currentVersionName(context))
@@ -114,18 +117,41 @@ fun HomeScreen() {
             onDismissRequest = { if (!autoUpdating) pendingUpdate = null },
             title = { Text("发现新版本 v${info.versionName}") },
             text = {
-                Text(
-                    if (autoUpdating) "正在下载更新，请稍候…（约 12MB）"
-                    else "是否下载并安装更新？下载完成后会弹出系统安装界面，点\"安装\"即可。"
-                )
+                Column {
+                    if (autoUpdating) {
+                        Text(
+                            dlDetail.ifBlank { "正在连接下载源…" },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                                    max = 100
+                                }
+                            },
+                            update = { bar ->
+                                bar.progress = ((dlProgress ?: 0f) * 100).toInt()
+                            }
+                        )
+                    } else {
+                        Text("是否下载并安装更新？下载过程中会实时显示进度、速度和剩余时间，下载完成后弹出系统安装界面，点\"安装\"即可。")
+                    }
+                }
             },
             confirmButton = {
                 if (!autoUpdating) {
                     TextButton(onClick = {
                         autoUpdating = true
+                        dlProgress = 0f
                         updateScope.launch {
-                            val file = SelfUpdater.downloadApk(context, info)
+                            val file = SelfUpdater.downloadApk(context, info) { p ->
+                                dlProgress = p.percent / 100f
+                                val eta = if (p.etaSec > 0) "，约剩 ${p.etaSec} 秒" else ""
+                                dlDetail = "已下载 ${p.downloadedMB}/${p.totalMB}MB（${p.percent}%）· 速度 ${p.speedMB}MB/s · ${p.source}${eta}"
+                            }
                             autoUpdating = false
+                            dlProgress = null
                             pendingUpdate = null
                             if (file == null) return@launch
                             if (!SelfUpdater.hasInstallPermission(context)) {
@@ -1260,23 +1286,41 @@ private fun SettingsTab(data: AppData) {
             val context = LocalContext.current
             var updateStatus by remember { mutableStateOf("当前版本 v" + SelfUpdater.currentVersionName(context)) }
             var updating by remember { mutableStateOf(false) }
+            // 下载进度条（0f~1f）；null=没在下
+            var dlProgress by remember { mutableStateOf<Float?>(null) }
             // 有下载好的更新包待安装时（上一轮下载完但还没授权安装），按钮变为"安装更新"
             val scope = rememberCoroutineScope()
             SettingCard(title = "自动更新", done = false) {
                 Text(
-                    "新版本会自动检查，点按钮即可下载并安装，不用再找下载链接。首次安装需在系统设置里允许\"药记\"安装应用（只弹一次）。",
+                    "新版本会自动检查，点按钮即可下载并安装，不用再找下载链接。下载时实时显示进度和速度。首次安装需在系统设置里允许\"药记\"安装应用（只弹一次）。",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = {
                         updating = true
-                        scope.launch { SelfUpdater.checkAndInstall(context) { msg -> updateStatus = msg; if (msg.contains("✓") || msg.contains("失败") || msg.contains("安装")) updating = false } }
+                        scope.launch {
+                            SelfUpdater.checkAndInstall(context, { msg ->
+                                updateStatus = msg
+                                if (msg.contains("✓") || msg.contains("失败") || msg.contains("安装")) updating = false
+                            }) { p ->
+                                dlProgress = p.percent / 100f
+                            }
+                            dlProgress = null
+                        }
                     },
                     enabled = !updating,
                     shape = RoundedCornerShape(14.dp)
                 ) { Text(if (updating) "请稍候…" else "检查并安装更新") }
                 Spacer(Modifier.height(6.dp))
+                // 实时进度条：下载中才显示
+                dlProgress?.let { p ->
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { p },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
                 Text(updateStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
