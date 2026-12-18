@@ -29,16 +29,23 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
+      - name: Resolve version
+        id: ver
+        run: echo "ver=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Rename APK with version
+        run: mv app/build/outputs/apk/debug/app-debug.apk "yaoji-v${{ steps.ver.outputs.ver }}-debug.apk"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: medcheck-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: yaoji-v${{ steps.ver.outputs.ver }}-debug
+          path: yaoji-v${{ steps.ver.outputs.ver }}-debug.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: MedCheck 构建 #${{ github.run_number }}
+          name: 药记 v${{ steps.ver.outputs.ver }} · build-${{ github.run_number }}
           body: "自动构建的 APK，下载后直接安装即可。"
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: yaoji-v${{ steps.ver.outputs.ver }}-debug.apk

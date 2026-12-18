@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">药记</string>
     <string name="widget_label">药记 · 用药打卡卡片</string>
     <string name="widget_desc">大卡片显示今天各时段，点卡片直接打卡（拍照/语音确认）</string>
     <string name="widget_status_preview">今日 1/4</string>
