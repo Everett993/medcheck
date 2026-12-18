@@ -182,11 +182,11 @@ object NotificationHelper {
             nm.notify(id, builder.build())
             saveEscalationTime(app, slot.id, state.date, System.currentTimeMillis())
         } else {
-            // 第一次弹出：若开启语音播报，播报一次"该吃药了/该打针了"
+            // 第一次弹出：若开启语音播报，播报一次"该吃药了/该打针了"（支持自定义词与音色）
             if (data.voiceAnnouncement) {
                 val isInjection = med?.kind == com.medcheck.app.data.MedKind.INJECTION
-                val say = (if (isInjection) "该打针了，" else "该吃药了，") + slot.name
-                VoiceAnnouncer.speak(app, say)
+                val say = VoiceAnnouncer.buildAnnouncement(data, isInjection, slot.name, med?.name)
+                VoiceAnnouncer.speak(app, data.voiceGender, say)
             }
             builder.setOnlyAlertOnce(true)
             nm.notify(id, builder.build())

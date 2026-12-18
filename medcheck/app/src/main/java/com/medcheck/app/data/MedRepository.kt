@@ -29,6 +29,10 @@ data class AppData(
     val fullScreenCheckIn: Boolean = true,
     /** 到点时用语音播报一次（"该吃药了/该打针了"），每个时段每天只播报一次 */
     val voiceAnnouncement: Boolean = true,
+    /** 播报音色：female=女声 / male=男声（取决于手机 TTS 引擎提供的声音，缺失时自动回退默认） */
+    val voiceGender: String = "female",
+    /** 自定义播报词；留空则用默认"该吃药了/该打针了，+时段名"（可用 {药} {时段} 占位） */
+    val voiceCustomText: String = "",
     /** 是否开启"到点未打卡自动提醒家人"（微信推送） */
     val familyPushEnabled: Boolean = false,
     /** 家人提醒用的推送令牌（PushPlus 微信推送） */

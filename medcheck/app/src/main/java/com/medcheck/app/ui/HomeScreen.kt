@@ -79,6 +79,7 @@ import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.EvidenceStore
 import com.medcheck.app.reminder.NotificationHelper
+import com.medcheck.app.reminder.VoiceAnnouncer
 import com.medcheck.app.update.SelfUpdater
 import com.medcheck.app.widget.MedWidgetReceiver
 import com.medcheck.app.widget.WidgetUpdater
@@ -988,12 +989,37 @@ private fun SettingsTab(data: AppData) {
     var hasNotifPermission by remember { mutableStateOf(true) }
     var familyToken by remember { mutableStateOf(data.familyPushToken) }
     var familyMinutes by remember { mutableStateOf(data.familyUncheckinMinutes) }
+    // 权限体检：每次进设置页 + 从系统设置回来时重新检查（ON_RESUME）
+    var fsGranted by remember { mutableStateOf(false) }
+    var exactGranted by remember { mutableStateOf(true) }
+    var miuiOk by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
+                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                } else true
+                fsGranted = checkFullScreenGranted(context)
+                exactGranted = checkExactAlarmGranted(context)
+                miuiOk = miuiSpecialPermissionsGranted(context)
+            }
+        }
+        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        lifecycle?.addObserver(obs)
+        onDispose { lifecycle?.removeObserver(obs) }
+    }
     LaunchedEffect(Unit) {
         hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         } else true
+        fsGranted = checkFullScreenGranted(context)
+        exactGranted = checkExactAlarmGranted(context)
+        miuiOk = miuiSpecialPermissionsGranted(context)
     }
+    // 全屏打卡能不能用的综合结论：开关开了 + 全屏意图权限有 + （Android12+ 准点闹钟权限有）
+    val lockScreenUsable = data.fullScreenCheckIn && fsGranted && exactGranted
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1001,6 +1027,61 @@ private fun SettingsTab(data: AppData) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { Text("权限与提醒设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+
+        // ===== 权限体检卡：每项权限的状态一目了然 + 锁屏打卡能否用的结论 =====
+        item {
+            val okColor = MaterialTheme.colorScheme.primary
+            val badColor = MaterialTheme.colorScheme.error
+            SettingCard(title = "权限体检", done = lockScreenUsable) {
+                if (lockScreenUsable) {
+                    Text(
+                        "✅ 一切就绪：到点时会亮屏并直接弹出全屏打卡界面，不解锁就能点打卡",
+                        color = okColor, fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        "⚠️ 锁屏全屏打卡目前还" + if (!data.fullScreenCheckIn) "被开关关闭了" else "用不了",
+                        color = badColor, fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "按下面列表把 ✗ 的权限补上，回到本页会自动刷新状态。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                PermissionRow("通知权限", hasNotifPermission, "Android 13+ 必需，否则到点没有任何通知")
+                PermissionRow("锁屏全屏弹出（闹钟和提醒·全屏）", fsGranted, "锁屏时直接弹出打卡界面的关键权限")
+                PermissionRow("准点提醒（闹钟和提醒·闹钟）", exactGranted, "没有它提醒可能晚几分钟到几十分钟")
+                PermissionRow("MIUI 锁屏显示/后台弹出/自启动", miuiOk, "小米手机必须，否则锁屏什么都弹不出来")
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!fsGranted) {
+                        Button(onClick = { openFullScreenSettings(context) }, shape = RoundedCornerShape(14.dp)) {
+                            Text("开全屏弹出")
+                        }
+                    }
+                    if (!exactGranted) {
+                        Button(onClick = { openExactAlarmSettings(context) }, shape = RoundedCornerShape(14.dp)) {
+                            Text("开准点提醒")
+                        }
+                    }
+                    if (!miuiOk) {
+                        Button(onClick = { openAppDetailsSettings(context) }, shape = RoundedCornerShape(14.dp)) {
+                            Text("开 MIUI 权限")
+                        }
+                    }
+                    if (!hasNotifPermission && Build.VERSION.SDK_INT >= 33) {
+                        Button(onClick = {
+                            (context as? ComponentActivity)?.requestPermissions(
+                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
+                            )
+                        }, shape = RoundedCornerShape(14.dp)) {
+                            Text("开通知权限")
+                        }
+                    }
+                }
+            }
+        }
 
         // 小米/MIUI 专用：锁屏显示 + 后台弹出 + 自启动三个权限必须在系统设置里手动打开，
         // 否则到点只有一条通知，锁屏弹不出打卡界面，铃声/震动也可能被拦截。
@@ -1082,34 +1163,8 @@ private fun SettingsTab(data: AppData) {
                         afterChange(context)
                     }
                 )
-                // Android 14+ 需手动授予"闹钟和提醒"权限才能全屏弹出
-                if (Build.VERSION.SDK_INT >= 33 && data.fullScreenCheckIn) {
-                    val fsGranted = remember { checkFullScreenGranted(context) }
-                    if (!fsGranted) {
-                        Text(
-                            "提示：此手机（Android 14 及以上）需授予\"闹钟和提醒\"权限才能锁屏全屏弹出，否则退化为普通通知。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        Button(onClick = { openFullScreenSettings(context) }) {
-                            Text("去设置里开启全屏弹出")
-                        }
-                    }
-                }
-                // Android 12+ 需授予"闹钟和提醒"权限才能准时到点提醒（否则会被系统休眠延迟）
-                if (Build.VERSION.SDK_INT >= 31) {
-                    val exactGranted = remember { checkExactAlarmGranted(context) }
-                    if (!exactGranted) {
-                        Text(
-                            "提示：此手机（Android 12 及以上）需授予\"闹钟和提醒\"权限，吃药提醒才会准时响起，否则可能被延迟。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        Button(onClick = { openExactAlarmSettings(context) }) {
-                            Text("去设置里开启准点提醒")
-                        }
-                    }
-                }
+                // Android 14+ / 12+ 的"闹钟和提醒"权限状态已在顶部「权限体检」卡里显示，
+                // 这里不再重复弹提示，避免看不到整体状态。
                 SwitchSetting(
                     title = "语音播报",
                     desc = "到点时用语音报一次\"该吃药了/该打针了\"，每个时段每天只报一次",
@@ -1118,6 +1173,43 @@ private fun SettingsTab(data: AppData) {
                         MedRepository.updateSettings(context) { it.copy(voiceAnnouncement = v) }
                     }
                 )
+                if (data.voiceAnnouncement) {
+                    Text("播报音色：", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        listOf("female" to "女声", "male" to "男声").forEach { (g, label) ->
+                            val selected = data.voiceGender == g
+                            TextButton(onClick = {
+                                MedRepository.updateSettings(context) { it.copy(voiceGender = g) }
+                            }) {
+                                Text(
+                                    label,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("（取决于手机自带的语音引擎，若引擎无男声会用默认声）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    var voiceDraft by remember(data.voiceCustomText) { mutableStateOf(data.voiceCustomText) }
+                    Text("自定义播报词（留空用默认）：", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = voiceDraft,
+                        onValueChange = { voiceDraft = it },
+                        placeholder = { Text("例：{时段}时间到了，记得吃{药}") },
+                        supportingText = { Text("可用 {时段} 代替时段名（如早餐药），{药} 代替药品名") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = voiceDraft.trim()) }
+                        }, shape = RoundedCornerShape(14.dp)) { Text("保存播报词") }
+                        OutlinedButton(onClick = {
+                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = voiceDraft.trim()) }
+                            VoiceAnnouncer.speak(context, data.voiceGender, voiceDraft.ifBlank { "该吃药了，早餐药" })
+                        }, shape = RoundedCornerShape(14.dp)) { Text("试听") }
+                    }
+                }
                 SwitchSetting(
                     title = "强绑定打卡（拍照或语音确认）",
                     desc = "开启后打卡必须先拍照或按住说一句，确认真的吃药，防止吃完忘打卡或忘记吃没吃",
@@ -1334,6 +1426,51 @@ private fun checkFullScreenGranted(context: Context): Boolean {
         return nm.canUseFullScreenIntent()
     }
     return true
+}
+
+/**
+ * MIUI 特殊权限（锁屏显示/后台弹出界面/显示悬浮窗/自启动）是否已放行。
+ * 非 MIUI 系统直接算"已开"。
+ * AppOps 检查：锁屏显示=10020, 后台弹出界面=10021, 显示悬浮窗=10003（MIUI 私有 op 码）。
+ * 自启动没有公开检测方式，只要其余任一项放行就视为已配置。
+ */
+private fun miuiSpecialPermissionsGranted(context: Context): Boolean {
+    val isMiui = Build.MANUFACTURER.contains("xiaomi", true) || Build.MANUFACTURER.contains("redmi", true)
+    if (!isMiui) return true
+    return runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        val uid = android.os.Process.myUid()
+        val pkg = context.packageName
+        val cls = android.app.AppOpsManager::class.java
+        fun opAllowed(code: Int): Boolean {
+            val m = cls.getMethod("checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
+            val mode = m.invoke(appOps, code, uid, pkg) as Int
+            return mode == android.app.AppOpsManager.MODE_ALLOWED || mode == android.app.AppOpsManager.MODE_DEFAULT
+        }
+        val lockScreen = runCatching { opAllowed(10020) }.getOrDefault(true)
+        val backgroundStart = runCatching { opAllowed(10021) }.getOrDefault(true)
+        val overlay = if (Build.VERSION.SDK_INT >= 23) android.provider.Settings.canDrawOverlays(context) else true
+        // 三项里至少两项放行才算配置好（部分 ROM 缺某个 op 码时不误报）
+        listOf(lockScreen, backgroundStart, overlay).count { it } >= 2
+    }.getOrDefault(true)
+}
+
+/** 权限体检卡里的单行状态 */
+@Composable
+private fun PermissionRow(name: String, granted: Boolean, why: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (granted) "✓" else "✗",
+            color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            modifier = Modifier.width(28.dp)
+        )
+        Column {
+            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 /** 跳到系统设置里的"闹钟和提醒"页 */
