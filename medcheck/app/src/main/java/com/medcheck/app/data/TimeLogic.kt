@@ -14,6 +14,12 @@ object TimeLogic {
 
     fun dateStr(date: LocalDate): String = date.toString()
 
+    /** date 字符串（yyyy-MM-dd）是否是今天 */
+    fun isToday(date: String): Boolean = date == dateStr(today())
+
+    /** 当前分钟数（0~1439），无参便捷形式 */
+    fun todayMin(): Int = minuteOfDay()
+
     fun fmtMin(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
 
     /** 当前一天的分钟数，但超过 23:59 时封顶（用于判断最后一个时段是否还在进行） */

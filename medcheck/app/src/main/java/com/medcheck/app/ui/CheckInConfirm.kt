@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,7 +56,11 @@ import kotlinx.coroutines.delay
 fun CheckInConfirmDialog(
     slotName: String,
     retainDays: Int,
-    onDone: (evidenceKind: EvidenceKind, evidenceFile: String) -> Unit,
+    /** true=必须拍照/语音才能打卡（强绑定或补打卡）；false=弹窗仅作可选确认 */
+    requireEvidence: Boolean = true,
+    /** true=补打卡（超时后），界面措辞与提示不同，并显示备注输入框 */
+    late: Boolean = false,
+    onDone: (evidenceKind: EvidenceKind, evidenceFile: String, note: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -71,11 +76,19 @@ fun CheckInConfirmDialog(
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordFile by remember { mutableStateOf<String?>(null) }
 
+    // 补打卡备注（为什么现在才打：忘了 / 特殊情况等）
+    var noteText by remember { mutableStateOf("") }
+
+    // 完成打卡：非强绑定的普通打卡没有佐证文件，直接 NONE
+    fun finish(kind: EvidenceKind, file: String) {
+        onDone(kind, file, noteText.trim())
+    }
+
     // 拍照：用系统相机 App（无需相机权限），结果直接写到私有佐证目录
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val f = recordFile
         if (ok && f != null) {
-            onDone(EvidenceKind.PHOTO, f)
+            finish(EvidenceKind.PHOTO, f)
         }
     }
 
@@ -125,7 +138,7 @@ fun CheckInConfirmDialog(
             if (f != null) EvidenceStore.delete(context, f)
             message = "录音太短了，请按住按钮说一句话再松手"
         } else if (f != null) {
-            onDone(EvidenceKind.VOICE, f)
+            finish(EvidenceKind.VOICE, f)
         }
     }
 
@@ -152,15 +165,45 @@ fun CheckInConfirmDialog(
 
     AlertDialog(
         onDismissRequest = { if (!recording) onDismiss() },
-        title = { Text("确认「$slotName」已服用") },
+        title = { Text(if (late) "补打卡 · 「$slotName」" else "确认「$slotName」已服用") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "吃药时先做下面任一件事作为确认，做完才算打卡：",
+                    if (late)
+                        "这个时段已超时，本次记为补打卡。请拍照或语音确认（忘了拍/说也可以补写备注说明原因）："
+                    else if (requireEvidence)
+                        "吃药时先做下面任一件事作为确认，做完才算打卡："
+                    else
+                        "确认已经服药？也可以先拍照/语音留个凭证：",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 if (message.isNotBlank()) {
                     Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (late) {
+                    // 补打卡原因备注：忘了 / 有特殊情况耽误了 等
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("补打卡备注（为什么现在才打，可不填）") },
+                        placeholder = { Text("例如：刚才忘了 / 外出不方便 / 药找不到…") },
+                        minLines = 1,
+                        maxLines = 3,
+                        singleLine = false
+                    )
+                }
+
+                if (!requireEvidence) {
+                    // 非强绑定的普通按时打卡：允许不经佐证直接确认
+                    Button(
+                        onClick = { finish(EvidenceKind.NONE, "") },
+                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text("✓  直接打卡", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
 
                 // 拍照佐证（用系统相机，无需相机权限）
@@ -234,7 +277,7 @@ fun CheckInConfirmDialog(
                     }
                 }
                 Text(
-                    "照片 / 录音只保留 $retainDays 天，到期自动删除；打卡记录永久保留。",
+                    (if (late) "补打卡凭证" else "照片 / 录音") + "只保留 $retainDays 天，到期自动删除；打卡记录永久保留。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

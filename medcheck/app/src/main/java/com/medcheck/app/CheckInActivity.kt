@@ -103,6 +103,8 @@ private fun LockCheckInScreen(
 
     val isInjection = med?.kind == MedKind.INJECTION
     var showEvidenceDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // 是否补打卡：该时段已过结束时间（当天）仍未打卡
+    val isLate = slot != null && TimeLogic.isToday(day) && TimeLogic.todayMin() >= slot.endMin
     // 打卡成功的全屏反馈：非空时显示大 ✓ 提示，1.2 秒后自动关闭，让用户明确知道记上了
     var doneMsg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
 
@@ -178,7 +180,8 @@ private fun LockCheckInScreen(
             Button(
                 onClick = {
                     if (slot != null) {
-                        if (data.strongBinding) {
+                        // 强绑定 或 补打卡：都要先拍照/语音确认
+                        if (data.strongBinding || isLate) {
                             showEvidenceDialog = true
                         } else {
                             MedRepository.checkIn(context, day, slot, med)
@@ -198,7 +201,7 @@ private fun LockCheckInScreen(
                 )
             ) {
                 Text(
-                    "现在打卡 ✓",
+                    if (isLate) "补打卡（需拍照/语音）" else "现在打卡 ✓",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp
@@ -227,11 +230,14 @@ private fun LockCheckInScreen(
         CheckInConfirmDialog(
             slotName = slot?.name ?: "本次用药",
             retainDays = data.evidenceDays,
-            onDone = { kind, file ->
+            requireEvidence = data.strongBinding || isLate,
+            late = isLate,
+            onDone = { kind, file, note ->
                 showEvidenceDialog = false
                 if (slot != null) {
                     val record = MedRepository.checkIn(
                         context, day, slot, med,
+                        note = note,
                         evidenceKind = kind.name, evidenceFile = file
                     )
                     afterLockCheckIn(context)
@@ -239,7 +245,7 @@ private fun LockCheckInScreen(
                     // 拍照/语音确认也给出明确的成功反馈（同非强绑定路径）
                     doneMsg = (if (isInjection) "打针已记录" else "吃药已记录") +
                         (med?.let { " · " + it.name } ?: "") +
-                        (if (kind == EvidenceKind.PHOTO) "（拍照 ✓）" else "（语音 ✓）")
+                        (if (kind == EvidenceKind.PHOTO) "（拍照 ✓）" else if (kind == EvidenceKind.VOICE) "（语音 ✓）" else "")
                 }
             },
             onDismiss = { showEvidenceDialog = false }

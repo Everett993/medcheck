@@ -49,6 +49,8 @@ data class CheckIn(
     val medKind: MedKind,
     val doneAt: Long,        // epoch millis
     val note: String = "",
+    /** 补打卡：时段已过后才打的卡（需要佐证 + 可写备注） */
+    val late: Boolean = false,
     /** 佐证方式：PHOTO=拍照 / VOICE=语音 / NONE=无 */
     val evidenceKind: String = EvidenceKind.NONE.name,
     /** 佐证文件相对路径（app 私有目录 filesDir/evidence/ 下），到期自动删除 */

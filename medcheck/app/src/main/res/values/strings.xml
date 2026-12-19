@@ -21,7 +21,6 @@
     <string name="notif_checkin">打卡</string>
     <string name="notif_done_title">已打卡：%1$s</string>
     <string name="notif_done_text">%1$s</string>
-    <string name="notif_undo">撤销</string>
     <string name="overdue_min">已超时 %1$d 分钟</string>
     <string name="overdue_hour">已超时 %1$d 小时 %2$d 分钟</string>
 </resources>

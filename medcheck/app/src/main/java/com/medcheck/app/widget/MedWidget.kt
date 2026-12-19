@@ -38,7 +38,8 @@ import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 
 /**
- * 桌面大卡片：直接显示今天每个时段的状态，点卡片上的「打卡」大按钮就能打卡 / 撤销，不用打开 App。
+ * 桌面大卡片：直接显示今天每个时段的状态，点卡片上的「打卡」就能打卡，不用打开 App。
+ * 打卡不可撤销；超时后点「补打卡」同样进确认流程（拍照/语音）。
  * 每次刷新（到点、打卡、设置变更）都从 [MedRepository] 重新读取当前数据并渲染。
  */
 class MedWidget : GlanceAppWidget() {
@@ -109,11 +110,7 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
     val green = ColorProvider(android.graphics.Color.parseColor("#7CE0B9"))
     val amber = ColorProvider(android.graphics.Color.parseColor("#FFD54F"))
 
-    val click = if (state.isDone) {
-        actionRunCallback<UndoCallback>(actionParametersOf(SLOT_ID_KEY to state.slot.id))
-    } else {
-        actionRunCallback<CheckInCallback>(actionParametersOf(SLOT_ID_KEY to state.slot.id))
-    }
+    val click = actionRunCallback<CheckInCallback>(actionParametersOf(SLOT_ID_KEY to state.slot.id))
 
     val bgColor = when {
         state.isDone -> ColorProvider(android.graphics.Color.parseColor("#33FFFFFF"))
@@ -145,7 +142,9 @@ private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<Str
         }
         Text(
             text = when {
-                state.isDone -> "✓ " + (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
+                state.isDone ->
+                    (if (rec?.late == true) "🕐 " else "✓ ") +
+                        (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
                 state.isOverdue -> "补打卡"
                 else -> "打卡 ▸"
             },
@@ -168,16 +167,11 @@ private val SLOT_ID_KEY = ActionParameters.Key<String>("slot_id")
 class CheckInCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val slotId = parameters[SLOT_ID_KEY] ?: return
-        // 点大卡片打卡：更新卡片状态后，如需拍照/语音确认会自动跳到确认界面
+        if (MedRepository.findRecord(context, TimeLogic.dateStr(TimeLogic.today()), slotId) != null) {
+            return // 已打卡：不可重复、不可撤销
+        }
         WidgetUpdater.checkIn(context, slotId)
         WidgetUpdater.updateAll(context)
-    }
-}
-
-class UndoCallback : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val slotId = parameters[SLOT_ID_KEY] ?: return
-        WidgetUpdater.undo(context, slotId)
     }
 }
 

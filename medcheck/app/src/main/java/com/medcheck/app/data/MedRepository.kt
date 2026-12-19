@@ -168,8 +168,11 @@ object MedRepository {
         val d = load(context)
         val existing = d.records.firstOrNull { it.date == date && it.slotId == slot.id }
         if (existing != null) return existing
+        // 补打卡判定：今天该时段已结束（nowMin >= endMin）→ late=true
+        val isLate = TimeLogic.isToday(date) && TimeLogic.todayMin() >= slot.endMin
         val record = CheckIn(
             id = "c_" + UUID.randomUUID().toString().take(8),
+            late = isLate,
             date = date,
             slotId = slot.id,
             slotName = slot.name,
@@ -186,15 +189,6 @@ object MedRepository {
         save(context, d.copy(records = d.records + record))
         EvidenceStore.cleanup(context, d.evidenceDays)
         return record
-    }
-
-    fun undoCheckIn(context: Context, date: String, slotId: String) {
-        val d = load(context)
-        val rec = d.records.firstOrNull { it.date == date && it.slotId == slotId }
-        if (rec != null && rec.evidenceFile.isNotBlank()) {
-            EvidenceStore.delete(context, rec.evidenceFile)
-        }
-        save(context, d.copy(records = d.records.filterNot { it.date == date && it.slotId == slotId }))
     }
 
     fun findRecord(context: Context, date: String, slotId: String): CheckIn? {

@@ -22,7 +22,7 @@ import com.medcheck.app.data.TimeLogic
 /**
  * 通知栏提醒：
  * - 常驻提醒通知（每个未打卡时段一条），点击通知上的「打卡」按钮即可记录，不需要打开 App。
- * - 打卡成功 / 撤销后发一条“回执通知”，也带「撤销」按钮。
+ * - 打卡成功后发一条“回执通知”（不可撤销）。
  */
 object NotificationHelper {
     const val CHANNEL_REMIND = "medcheck_remind"
@@ -32,7 +32,6 @@ object NotificationHelper {
     private const val OVERDUE_VIBRATE_MS = 5 * 60_000L
 
     const val ACTION_CHECK_IN = "com.medcheck.app.ACTION_CHECK_IN"
-    const val ACTION_UNDO = "com.medcheck.app.ACTION_UNDO"
     const val EXTRA_SLOT_ID = "extra_slot_id"
     const val EXTRA_DATE = "extra_date"
     const val EXTRA_MED_ID = "extra_med_id"
@@ -209,13 +208,13 @@ object NotificationHelper {
             .edit().putLong(slotId + "#" + date, t).apply()
     }
 
-    /** 打卡成功后的回执通知（带“撤销”） */
+    /** 打卡成功后的回执通知（打卡不可撤销，仅告知结果） */
     fun showDoneReceipt(context: Context, record: CheckIn) {
         ensureChannels(context)
         val app = context.applicationContext
-        val undoPi = actionPendingIntent(app, ACTION_UNDO, record.slotId, record.date, record.medId)
         val title = app.getString(R.string.notif_done_title, record.slotName)
-        val text = app.getString(R.string.notif_done_text, record.medName + (if (record.medDose.isNotBlank()) " · " + record.medDose else ""))
+        val lateTag = if (record.late) "🕐 补打卡 · " else ""
+        val text = lateTag + app.getString(R.string.notif_done_text, record.medName + (if (record.medDose.isNotBlank()) " · " + record.medDose else ""))
         val builder = NotificationCompat.Builder(app, CHANNEL_DONE)
             .setSmallIcon(R.drawable.ic_check)
             .setContentTitle(title)
@@ -224,7 +223,6 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setTimeoutAfter(60 * 60 * 1000L)
-            .addAction(0, app.getString(R.string.notif_undo), undoPi)
         NotificationManagerCompat.from(app).notify(notificationIdFor(record.slotId, record.date) + 1, builder.build())
     }
 

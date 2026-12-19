@@ -9,7 +9,7 @@ import com.medcheck.app.data.TimeLogic
 import java.time.LocalDate
 
 /**
- * 负责把“时段开始时刻”注册成系统闹钟，并在打卡/撤销/改设置后重新安排。
+ * 负责把“时段开始时刻”注册成系统闹钟，并在打卡/改设置后重新安排。
  * 每个时段每分钟最多触发一次（由 AlarmReceiver 控制），到点且没打卡就一直提醒，直到打卡。
  * 使用非精确调度（setAndAllowWhileIdle），不申请 SCHEDULE_EXACT_ALARM 权限，
  * 纯靠通知栏提醒，避免 MIUI 闹钟权限的麻烦。

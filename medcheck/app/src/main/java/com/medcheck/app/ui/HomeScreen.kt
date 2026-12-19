@@ -386,10 +386,12 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                     Text(
                         when {
                             state.isDone && rec != null ->
-                                "✓ 已打卡 ${TimeLogic.fmtTime(rec.doneAt)} · ${rec.medName}" +
-                                    if (rec.medDose.isBlank()) "" else " · ${rec.medDose}" +
-                                    evidenceLabel(rec.evidenceKind)
-                            state.isOverdue -> "已过时段，仍未打卡（会继续提醒）"
+                                (if (rec.late) "🕐 补打卡 " else "✓ 已打卡 ") +
+                                    TimeLogic.fmtTime(rec.doneAt) + " · " + rec.medName +
+                                    (if (rec.medDose.isBlank()) "" else " · " + rec.medDose) +
+                                    evidenceLabel(rec.evidenceKind) +
+                                    (if (rec.note.isNotBlank()) "\n📝 " + rec.note else "")
+                            state.isOverdue -> "已过时段，仍未打卡（会继续提醒）；补打卡需拍照或语音确认"
                             state.isDue -> "现在该" + if (med?.kind == MedKind.INJECTION) "打针" else "吃药" + "了"
                             else -> "还没到时间"
                         },
@@ -399,19 +401,11 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (state.isDone) {
-                OutlinedButton(
-                    onClick = {
-                        MedRepository.undoCheckIn(context, state.date, slot.id)
-                        afterChange(context)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) { Text("撤销本次打卡", modifier = Modifier.padding(vertical = 4.dp)) }
-            } else {
+            if (!state.isDone) {
                 Button(
                     onClick = {
-                        if (data.strongBinding) {
+                        if (data.strongBinding || state.isOverdue) {
+                            // 强绑定 或 补打卡（超时）：都要先拍照/语音确认
                             showEvidenceDialog = true
                         } else {
                             val record = MedRepository.checkIn(context, state.date, slot, med)
@@ -426,7 +420,7 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                     )
                 ) {
                     Text(
-                        if (state.isOverdue) "超时，现在打卡" else if (state.isDue) "现在打卡" else "打卡",
+                        if (state.isOverdue) "超时补打卡（需拍照/语音）" else if (state.isDue) "现在打卡" else "打卡",
                         modifier = Modifier.padding(vertical = 6.dp),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -440,10 +434,13 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
         CheckInConfirmDialog(
             slotName = slot.name,
             retainDays = data.evidenceDays,
-            onDone = { kind, file ->
+            requireEvidence = data.strongBinding || state.isOverdue,
+            late = state.isOverdue,
+            onDone = { kind, file, note ->
                 showEvidenceDialog = false
                 val record = MedRepository.checkIn(
                     context, state.date, slot, med,
+                    note = note,
                     evidenceKind = kind.name, evidenceFile = file
                 )
                 afterChange(context)
@@ -955,8 +952,16 @@ private fun HistoryTab(data: AppData) {
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("${r.slotName} · ${r.medName}" + evidenceLabel(r.evidenceKind), fontWeight = FontWeight.Medium)
+                        Text(
+                            (if (r.late) "🕐 " else "") + "${r.slotName} · ${r.medName}" + evidenceLabel(r.evidenceKind),
+                            fontWeight = FontWeight.Medium
+                        )
                         if (r.medDose.isNotBlank()) Text(r.medDose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (r.late) Text(
+                            "🕐 补打卡" + if (r.note.isNotBlank()) " · " + r.note else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
                         if (hasVoice) {
                             Text(
                                 if (playingVoice == r.evidenceFile) "⏹ 停止回放" else "▶ 回放录音",
