@@ -30,7 +30,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import com.medcheck.app.data.EvidenceKind
 import com.medcheck.app.reminder.EvidenceStore
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * 打卡佐证弹窗：开启“强绑定打卡”后，打卡必须先做一件事——拍照 或 语音说一句，
@@ -61,10 +59,13 @@ fun CheckInConfirmDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var recording by remember { mutableStateOf(false) }
     var recordedSecs by remember { mutableStateOf(0) }
+    // 操作反馈（错误/提示），如"太短了，请按住说一句话"
+    var message by remember { mutableStateOf("") }
+    // 授权回调后递增，强制刷新权限状态
+    var audioTick by remember { mutableStateOf(0) }
 
     // 录音器（在私有目录直接写文件）
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
@@ -78,13 +79,15 @@ fun CheckInConfirmDialog(
         }
     }
 
-    // 请求录音权限
-    val requestAudio = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    // 请求录音权限（授权后立即刷新界面）
+    val requestAudio = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        audioTick++
+    }
 
     fun startRecord() {
         if (recording) return
         val file = EvidenceStore.newFileName("m4a")
-        runCatching {
+        try {
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -96,16 +99,32 @@ fun CheckInConfirmDialog(
             r.start()
             recorder = r
             recordFile = file
+            message = ""
+        } catch (e: Exception) {
+            // 启动失败要给明确反馈，不能静默
+            message = "录音启动失败：${e.message ?: "未知错误"}，请重试"
+            runCatching { recorder?.release() }
+            recorder = null
+            recordFile = null
         }
     }
 
     fun stopRecord() {
         val f = recordFile
         recordFile = null
-        runCatching { recorder?.stop() }
+        val stopOk = try {
+            recorder?.stop()
+            true
+        } catch (e: Exception) {
+            false // 太短 / 没采到有效音频，stop() 会抛异常
+        }
         runCatching { recorder?.release() }
         recorder = null
-        if (f != null) {
+        if (!stopOk || recordedSecs < 1) {
+            // 录音太短或无效：丢弃文件，不打卡，给出提示
+            if (f != null) EvidenceStore.delete(context, f)
+            message = "录音太短了，请按住按钮说一句话再松手"
+        } else if (f != null) {
             onDone(EvidenceKind.VOICE, f)
         }
     }
@@ -128,7 +147,7 @@ fun CheckInConfirmDialog(
         }
     }
 
-    val hasAudioPermission =
+    val hasAudioPermission = audioTick >= 0 && // 依赖 audioTick：授权后立即重组刷新
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     AlertDialog(
@@ -140,6 +159,9 @@ fun CheckInConfirmDialog(
                     "吃药时先做下面任一件事作为确认，做完才算打卡：",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (message.isNotBlank()) {
+                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
 
                 // 拍照佐证（用系统相机，无需相机权限）
                 Button(
@@ -187,7 +209,7 @@ fun CheckInConfirmDialog(
                                     onPress = {
                                         if (!recording) {
                                             recording = true
-                                            scope.launch { startRecord() }
+                                            startRecord() // 同步启动，确保松手前录音器已就绪
                                             // 等待手指抬起（或取消），结束录音
                                             tryAwaitRelease()
                                             if (recording) {

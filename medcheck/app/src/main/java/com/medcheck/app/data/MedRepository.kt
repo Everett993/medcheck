@@ -33,6 +33,8 @@ data class AppData(
     val voiceGender: String = "female",
     /** 自定义播报词；留空则用默认"该吃药了/该打针了，+时段名"（可用 {药} {时段} 占位） */
     val voiceCustomText: String = "",
+    /** 自定义录音播报（家人自己录一段音频的文件名，存于 filesDir/voice/）；留空用 TTS 播报 */
+    val voiceCustomAudio: String = "",
     /** 是否开启"到点未打卡自动提醒家人"（微信推送） */
     val familyPushEnabled: Boolean = false,
     /** 家人提醒用的推送令牌（PushPlus 微信推送） */

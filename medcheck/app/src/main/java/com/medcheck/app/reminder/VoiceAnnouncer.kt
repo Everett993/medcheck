@@ -70,6 +70,7 @@ object VoiceAnnouncer {
     }
 
     fun speak(context: Context, gender: String, text: String) {
+        // 有用户自录的播报音频时优先放录音（由调用方先判断），这里保持 TTS 逻辑
         val t = getTts(context, gender) ?: return
         if (ready) {
             speakNow(t, text)
@@ -83,6 +84,11 @@ object VoiceAnnouncer {
                 }
             }
         }
+    }
+
+    /** 立即停止 TTS 播报（切换试听来源时用） */
+    fun stop() {
+        runCatching { tts?.stop() }
     }
 
     private fun speakNow(tts: TextToSpeech?, text: String) {

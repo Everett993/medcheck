@@ -80,6 +80,8 @@ import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.EvidenceStore
 import com.medcheck.app.reminder.NotificationHelper
 import com.medcheck.app.reminder.VoiceAnnouncer
+import com.medcheck.app.reminder.VoiceAudioStore
+import com.medcheck.app.reminder.VoicePlayer
 import com.medcheck.app.update.SelfUpdater
 import com.medcheck.app.widget.MedWidgetReceiver
 import com.medcheck.app.widget.WidgetUpdater
@@ -1015,6 +1017,8 @@ private fun SettingsTab(data: AppData) {
     var hasNotifPermission by remember { mutableStateOf(true) }
     var familyToken by remember { mutableStateOf(data.familyPushToken) }
     var familyMinutes by remember { mutableStateOf(data.familyUncheckinMinutes) }
+    // 麦克风权限授权回调后递增，驱动设置页立即刷新
+    var micPermTick by remember { mutableStateOf(0) }
     // 权限体检：每次进设置页 + 从系统设置回来时重新检查（ON_RESUME）
     var fsGranted by remember { mutableStateOf(false) }
     var exactGranted by remember { mutableStateOf(true) }
@@ -1054,11 +1058,15 @@ private fun SettingsTab(data: AppData) {
     ) {
         item { Text("权限与提醒设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
 
-        // ===== 权限体检卡：每项权限的状态一目了然 + 锁屏打卡能否用的结论 =====
+        // ===== 权限体检卡：唯一的权限入口。所有权限状态 + 一键开启按钮 + 小米专项说明都合并在这张卡里 =====
         item {
             val okColor = MaterialTheme.colorScheme.primary
             val badColor = MaterialTheme.colorScheme.error
-            SettingCard(title = "权限体检", done = lockScreenUsable) {
+            val isMiui = remember {
+                Build.MANUFACTURER.contains("xiaomi", ignoreCase = true) ||
+                    Build.MANUFACTURER.contains("redmi", ignoreCase = true)
+            }
+            SettingCard(title = "权限体检", done = lockScreenUsable && miuiOk) {
                 if (lockScreenUsable) {
                     Text(
                         "✅ 一切就绪：到点时会亮屏并直接弹出全屏打卡界面，不解锁就能点打卡",
@@ -1078,7 +1086,11 @@ private fun SettingsTab(data: AppData) {
                 PermissionRow("通知权限", hasNotifPermission, "Android 13+ 必需，否则到点没有任何通知")
                 PermissionRow("锁屏全屏弹出（闹钟和提醒·全屏）", fsGranted, "锁屏时直接弹出打卡界面的关键权限")
                 PermissionRow("准点提醒（闹钟和提醒·闹钟）", exactGranted, "没有它提醒可能晚几分钟到几十分钟")
-                PermissionRow("MIUI 锁屏显示/后台弹出/自启动", miuiOk, "小米手机必须，否则锁屏什么都弹不出来")
+                PermissionRow(
+                    if (isMiui) "MIUI 锁屏显示/后台弹出/悬浮窗/自启动" else "锁屏显示/后台弹出（非小米已默认放行）",
+                    miuiOk,
+                    if (isMiui) "小米手机必须，否则锁屏什么都弹不出来" else "部分手机也需要在应用详情里放行"
+                )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!fsGranted) {
@@ -1106,47 +1118,14 @@ private fun SettingsTab(data: AppData) {
                         }
                     }
                 }
-            }
-        }
-
-        // 小米/MIUI 专用：锁屏显示 + 后台弹出 + 自启动三个权限必须在系统设置里手动打开，
-        // 否则到点只有一条通知，锁屏弹不出打卡界面，铃声/震动也可能被拦截。
-        item {
-            val isMiui = remember {
-                Build.MANUFACTURER.contains("xiaomi", ignoreCase = true) ||
-                    Build.MANUFACTURER.contains("redmi", ignoreCase = true)
-            }
-            SettingCard(title = if (isMiui) "小米手机必须开的 3 个权限" else "提醒被拦截？锁屏/后台权限", done = false) {
-                Text(
-                    if (isMiui)
-                        "小米手机到点只响一下通知、锁屏弹不出来？是 MIUI 拦的。\n\n请点下面按钮，在应用详情里把这三项都设为\"允许\"：\n1️⃣ 锁屏显示\n2️⃣ 后台弹出界面\n3️⃣ 显示悬浮窗\n\n再回到\"省电策略\"选\"无限制\"，并打开\"自启动\"。这样到点才会亮屏、响铃并弹出全屏打卡。"
-                    else
-                        "如果到点只有一条通知、锁屏不弹出：在应用详情里把\"锁屏显示\"\"后台弹出界面\"\"显示悬浮窗\"都设为允许，省电策略选\"无限制\"。",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = { openAppDetailsSettings(context) }, shape = RoundedCornerShape(14.dp)) {
-                    Text("去应用详情开启")
-                }
-            }
-        }
-
-        item {
-            SettingCard(title = "通知权限", done = hasNotifPermission) {
-                if (hasNotifPermission) {
-                    Text("已开启 ✓", color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Button(onClick = {
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            (context as? ComponentActivity)?.requestPermissions(
-                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
-                            )
-                        }
-                        hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
-                            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                                android.content.pm.PackageManager.PERMISSION_GRANTED
-                        } else true
-                    }) { Text("授予通知权限") }
+                // 小米专项说明并入体检卡（不再单开一张卡）
+                if (isMiui && !miuiOk) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "小米手机请点\"开 MIUI 权限\"，在应用详情里把这三项都设为\"允许\"：\n1️⃣ 锁屏显示\n2️⃣ 后台弹出界面\n3️⃣ 显示悬浮窗\n\n再把\"省电策略\"选\"无限制\"、打开\"自启动\"。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -1232,9 +1211,97 @@ private fun SettingsTab(data: AppData) {
                         }, shape = RoundedCornerShape(14.dp)) { Text("保存播报词") }
                         OutlinedButton(onClick = {
                             MedRepository.updateSettings(context) { it.copy(voiceCustomText = voiceDraft.trim()) }
+                            VoicePlayer.stop(); VoiceAnnouncer.stop()
                             VoiceAnnouncer.speak(context, data.voiceGender, voiceDraft.ifBlank { "该吃药了，早餐药" })
                         }, shape = RoundedCornerShape(14.dp)) { Text("试听") }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    // ===== 自定义录音播报：录一段真人语音，到点优先播放 =====
+                    var recState by remember { mutableStateOf("idle") } // idle / rec / done / err
+                    var recSecs by remember { mutableStateOf(0) }
+                    var recErr by remember { mutableStateOf("") }
+                    var audioRecorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+                    var recFile by remember { mutableStateOf<String?>(null) }
+                    val hasMicPerm = micPermTick >= 0 && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val requestMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { micPermTick++ }
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        onDispose {
+                            runCatching { audioRecorder?.stop() }
+                            runCatching { audioRecorder?.release() }
+                        }
+                    }
+                    LaunchedEffect(recState) {
+                        if (recState == "rec") {
+                            recSecs = 0
+                            while (recState == "rec") { kotlinx.coroutines.delay(1000); recSecs++ }
+                        }
+                    }
+                    fun startAnnRec() {
+                        val name = EvidenceStore.newFileName("m4a")
+                        try {
+                            val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(context) else @Suppress("DEPRECATION") android.media.MediaRecorder()
+                            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                            r.setAudioSamplingRate(44100)
+                            r.setAudioEncodingBitRate(96000)
+                            r.setOutputFile(VoiceAudioStore.file(context, name).absolutePath)
+                            r.prepare(); r.start()
+                            audioRecorder = r; recFile = name
+                            recState = "rec"; recErr = ""
+                        } catch (e: Exception) {
+                            recState = "err"; recErr = "录音启动失败：${e.message ?: "未知错误"}"
+                        }
+                    }
+                    fun stopAnnRec(save: Boolean) {
+                        val f = recFile
+                        recFile = null
+                        val ok = try { audioRecorder?.stop(); true } catch (e: Exception) { false }
+                        runCatching { audioRecorder?.release() }
+                        audioRecorder = null
+                        recState = "idle"
+                        if (save && ok && f != null && recSecs >= 1) {
+                            VoiceAudioStore.delete(context, data.voiceCustomAudio) // 换新删旧
+                            MedRepository.updateSettings(context) { it.copy(voiceCustomAudio = f) }
+                        } else {
+                            if (f != null) VoiceAudioStore.delete(context, f)
+                            if (save) { recState = "err"; recErr = "录音太短，请按住说一句话再松手" }
+                        }
+                    }
+                    Text("自定义录音播报（可选）：", style = MaterialTheme.typography.bodySmall)
+                    if (!hasMicPerm) {
+                        OutlinedButton(onClick = { requestMic.launch(android.Manifest.permission.RECORD_AUDIO) }, shape = RoundedCornerShape(14.dp)) {
+                            Text("🎤 录音需要麦克风权限，点此授权")
+                        }
+                    } else if (recState == "rec") {
+                        Button(onClick = { stopAnnRec(save = true) }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                            Text("● 录音中 ${recSecs}秒… 松手点这里完成")
+                        }
+                        TextButton(onClick = { stopAnnRec(save = false) }) { Text("取消") }
+                    } else {
+                        val hasCustom = VoiceAudioStore.exists(context, data.voiceCustomAudio)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = { startAnnRec() }, shape = RoundedCornerShape(14.dp)) {
+                                Text(if (hasCustom) "🎙 重新录一段" else "🎙 录一段播报")
+                            }
+                            if (hasCustom) {
+                                OutlinedButton(onClick = {
+                                    VoiceAnnouncer.stop()
+                                    VoicePlayer.playOnce(context, data.voiceCustomAudio)
+                                }, shape = RoundedCornerShape(14.dp)) { Text("试听录音") }
+                                TextButton(onClick = {
+                                    VoiceAudioStore.delete(context, data.voiceCustomAudio)
+                                    MedRepository.updateSettings(context) { it.copy(voiceCustomAudio = "") }
+                                }) { Text("清除") }
+                            }
+                        }
+                        Text(
+                            if (hasCustom) "已设置录音播报：到点时优先播放您录的这段语音，不再用合成声音。"
+                            else "录一段真人语音（如\"妈妈，该吃药啦\"），到点会优先播放录音；没录则用上面的合成语音。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (recState == "err") Text(recErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 SwitchSetting(
                     title = "强绑定打卡（拍照或语音确认）",
