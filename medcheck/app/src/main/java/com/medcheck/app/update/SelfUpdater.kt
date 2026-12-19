@@ -249,31 +249,32 @@ object SelfUpdater {
         for ((label, u) in candidates) {
             try {
                 val downloaded = java.util.concurrent.atomic.AtomicLong(0)
-                var lastReport = 0L
+                val lastReport = java.util.concurrent.atomic.AtomicLong(0)
                 val startedAt = System.currentTimeMillis()
-                var lastDownloaded = 0L
-                var lastTime = startedAt
-                var speed = 0L
+                val lastWindow = java.util.concurrent.atomic.AtomicLong(startedAt)
+                val lastWindowBytes = java.util.concurrent.atomic.AtomicLong(0)
+                val speedRef = java.util.concurrent.atomic.AtomicLong(0)
                 downloadParallel(u, out, info.sizeBytes) { delta ->
-                    // 回调来自多个下载线程，用原子累加；进度按 0.3 秒节流上报
-                    downloaded.addAndGet(delta)
+                    // 回调来自多个下载线程：原子累加，节流上报（0.3s），滑窗算速度
+                    val cur = downloaded.addAndGet(delta)
                     val now = System.currentTimeMillis()
-                    if (now - lastReport >= 300) {
-                        val dt = now - lastTime
-                        val cur = downloaded.get()
+                    if (now - lastReport.get() >= 300) {
+                        lastReport.set(now)
+                        val winStart = lastWindow.get()
+                        val dt = now - winStart
                         if (dt >= 1000) {
-                            speed = (cur - lastDownloaded) * 1000 / dt
-                            lastDownloaded = cur
-                            lastTime = now
-                        } else if (speed == 0L && cur > 0) {
-                            speed = cur * 1000 / (now - startedAt).coerceAtLeast(1)
+                            val prev = lastWindowBytes.get()
+                            lastWindow.set(now)
+                            lastWindowBytes.set(cur)
+                            speedRef.set((cur - prev) * 1000 / dt)
+                        } else if (speedRef.get() == 0L && cur > 0) {
+                            speedRef.set(cur * 1000 / (now - startedAt).coerceAtLeast(1))
                         }
-                        onProgress?.invoke(DownloadProgress(cur, info.sizeBytes, speed, label))
-                        lastReport = now
+                        onProgress?.invoke(DownloadProgress(cur, info.sizeBytes, speedRef.get(), label))
                     }
                 }
+                onProgress?.invoke(DownloadProgress(out.length(), out.length(), speedRef.get(), label))
                 if (out.length() > 1_000_000L) {
-                    onProgress?.invoke(DownloadProgress(out.length(), out.length(), speed, label))
                     return@withContext out
                 }
             } catch (e: Exception) {
