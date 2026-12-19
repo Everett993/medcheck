@@ -116,7 +116,8 @@ object SelfUpdater {
     }
 
     /** 并发分段下载一个 URL 到文件。返回实际写入字节数；失败抛异常。
-     *  6 段并发 + 单线程直连兜底；每段失败自动重试 2 次（指数退避）。 */
+     *  6 段并发 + 单线程直连兜底；每段失败自动重试 2 次（指数退避）。
+     *  onBytes 从下载线程调用（非挂起），进度上报用 trySend 投递到 Channel，不阻塞下载。 */
     private suspend fun downloadParallel(
         url: String,
         out: File,
@@ -247,38 +248,46 @@ object SelfUpdater {
         out.delete()
         val candidates = listOf("GitHub直连" to info.url, "加速镜像" to (PROXY + info.url))
         for ((label, u) in candidates) {
+            val progressCh = kotlinx.coroutines.channels.Channel<Long>(capacity = 64)
             try {
                 val downloaded = java.util.concurrent.atomic.AtomicLong(0)
-                val lastReport = java.util.concurrent.atomic.AtomicLong(0)
-                val startedAt = System.currentTimeMillis()
-                val lastWindow = java.util.concurrent.atomic.AtomicLong(startedAt)
-                val lastWindowBytes = java.util.concurrent.atomic.AtomicLong(0)
-                val speedRef = java.util.concurrent.atomic.AtomicLong(0)
-                downloadParallel(u, out, info.sizeBytes) { delta ->
-                    // 回调来自多个下载线程：原子累加，节流上报（0.3s），滑窗算速度
-                    val cur = downloaded.addAndGet(delta)
-                    val now = System.currentTimeMillis()
-                    if (now - lastReport.get() >= 300) {
-                        lastReport.set(now)
-                        val winStart = lastWindow.get()
-                        val dt = now - winStart
-                        if (dt >= 1000) {
-                            val prev = lastWindowBytes.get()
-                            lastWindow.set(now)
-                            lastWindowBytes.set(cur)
-                            speedRef.set((cur - prev) * 1000 / dt)
-                        } else if (speedRef.get() == 0L && cur > 0) {
-                            speedRef.set(cur * 1000 / (now - startedAt).coerceAtLeast(1))
+                // 进度通过 Channel 汇聚，由并行协程消费（可挂起调用 onProgress）
+                val reporter = launch {
+                    var lastReport = 0L
+                    var lastTime = System.currentTimeMillis()
+                    var lastBytes = 0L
+                    var speed = 0L
+                    val startedAt = lastTime
+                    for (cur in progressCh) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport >= 300) {
+                            val dt = now - lastTime
+                            if (dt >= 1000) {
+                                speed = (cur - lastBytes) * 1000 / dt
+                                lastBytes = cur
+                                lastTime = now
+                            } else if (speed == 0L && cur > 0) {
+                                speed = cur * 1000 / (now - startedAt).coerceAtLeast(1)
+                            }
+                            onProgress?.invoke(DownloadProgress(cur, info.sizeBytes, speed, label))
+                            lastReport = now
                         }
-                        onProgress?.invoke(DownloadProgress(cur, info.sizeBytes, speedRef.get(), label))
                     }
                 }
-                onProgress?.invoke(DownloadProgress(out.length(), out.length(), speedRef.get(), label))
+                downloadParallel(u, out, info.sizeBytes) { delta ->
+                    val cur = downloaded.addAndGet(delta)
+                    progressCh.trySend(cur)
+                }
+                // 下载完成：关掉 channel 让 reporter 消费完退出
+                progressCh.close()
+                reporter.join()
+                onProgress?.invoke(DownloadProgress(out.length(), out.length(), 0L, label))
                 if (out.length() > 1_000_000L) {
                     return@withContext out
                 }
             } catch (e: Exception) {
-                // 换下一个源重试
+                // 换下一个源重试；关 channel 确保 reporter 不悬挂（重复 close 无害）
+                progressCh.close()
             }
         }
         null
