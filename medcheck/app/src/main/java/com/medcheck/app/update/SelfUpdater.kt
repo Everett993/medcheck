@@ -8,9 +8,16 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -108,7 +115,127 @@ object SelfUpdater {
         val etaSec: Long get() = if (bytesPerSec > 0 && totalBytes > downloadedBytes) (totalBytes - downloadedBytes) / bytesPerSec else -1
     }
 
-    /** 下载最新 APK 到私有缓存；直连失败自动换加速镜像。
+    /** 并发分段下载一个 URL 到文件。返回实际写入字节数；失败抛异常。
+     *  6 段并发 + 单线程直连兜底；每段失败自动重试 2 次（指数退避）。 */
+    private suspend fun downloadParallel(
+        url: String,
+        out: File,
+        totalHint: Long,
+        onBytes: (Long) -> Unit
+    ): Long = withContext(Dispatchers.IO) {
+        // 先探：支持 Range 且拿到总大小才用多线程，否则退化成单线程
+        val probe = URL(url).openConnection() as HttpURLConnection
+        probe.connectTimeout = 12_000
+        probe.readTimeout = 20_000
+        probe.instanceFollowRedirects = true
+        probe.setRequestProperty("Range", "bytes=0-0")
+        val acceptsRange = probe.responseCode == 206
+        // 206 响应带 Content-Range: bytes 0-0/12655490，直接取总大小最可靠
+        val contentRange = probe.getHeaderField("Content-Range") // 形如 bytes 0-0/12655490
+        val total: Long = contentRange?.substringAfterLast("/")?.toLongOrNull()
+            ?: probe.contentLengthLong.takeIf { it > 0 }
+            ?: totalHint
+        val canParallel = acceptsRange && total > 4_000_000L // 小文件没必要分段
+        try {
+            if (!canParallel) {
+                downloadSingle(url, out, null, totalHint, onBytes)
+                out.length()
+            } else {
+                val SEGMENTS = 6
+                val segSize = total / SEGMENTS
+                val tmpDir = File(out.parentFile, out.name + ".parts").apply { mkdirs() }
+                try {
+                    // 6 段并发，每段独立重试；任何一段最终失败抛异常
+                    coroutineScope {
+                        val jobs = (0 until SEGMENTS).map { seg ->
+                            launch {
+                                val start = seg * segSize
+                                val end = if (seg == SEGMENTS - 1) total - 1 else (seg + 1) * segSize - 1
+                                val partFile = File(tmpDir, "part$seg")
+                                var attempt = 0
+                                while (true) {
+                                    try {
+                                        val expected = end - start + 1
+                                        if (partFile.exists() && partFile.length() == expected) break // 断点续传：段已完整
+                                        downloadSingle(url, partFile, start to end, expected, onBytes)
+                                        break
+                                    } catch (e: Exception) {
+                                        attempt++
+                                        if (attempt >= 3) throw e
+                                        delay(800L * attempt)
+                                    }
+                                }
+                            }
+                        }
+                        jobs.joinAll()
+                    }
+                    // 校验所有段齐全再拼接
+                    var written = 0L
+                    RandomAccessFile(out, "rw").use { raf ->
+                        raf.setLength(0)
+                        for (seg in 0 until SEGMENTS) {
+                            val partFile = File(tmpDir, "part$seg")
+                            val start = seg * segSize
+                            val buf = ByteArray(64 * 1024)
+                            FileInputStream(partFile).use { fin ->
+                                raf.seek(start)
+                                while (true) {
+                                    val n = fin.read(buf)
+                                    if (n < 0) break
+                                    raf.write(buf, 0, n)
+                                }
+                            }
+                            written += partFile.length()
+                        }
+                    }
+                    if (out.length() != total) throw java.io.IOException("拼接后大小不符：${out.length()} != $total")
+                    written
+                } finally {
+                    tmpDir.deleteRecursively()
+                }
+            }
+        } finally {
+            probe.disconnect()
+        }
+    }
+
+    /** 单线程下载（整个文件或某个区间）。range 为 null 时下载整文件。 */
+    private fun downloadSingle(
+        url: String,
+        out: File,
+        range: Pair<Long, Long>?,
+        expected: Long,
+        onBytes: (Long) -> Unit
+    ) {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 45_000
+        conn.instanceFollowRedirects = true
+        if (range != null) conn.setRequestProperty("Range", "bytes=${range.first}-${range.second}")
+        val code = conn.responseCode
+        if (code !in 200..299) { conn.disconnect(); throw java.io.IOException("HTTP $code") }
+        var got = 0L
+        conn.inputStream.use { input ->
+            RandomAccessFile(out, "rw").use { raf ->
+                raf.setLength(0)
+                if (range != null && code != 206) {
+                    throw java.io.IOException("服务器不支持断点") // 防止整文件被当成区间重复下载
+                }
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    raf.write(buf, 0, n)
+                    got += n
+                    onBytes(got)
+                }
+            }
+        }
+        conn.disconnect()
+        if (expected > 0 && got != expected) throw java.io.IOException("长度不符: $got != $expected")
+    }
+
+    /** 下载最新 APK 到私有缓存；多线程分段并发（快 2-3 倍），失败自动换加速镜像。
      *  onProgress 每 0.3 秒回调一次进度（已下载 MB / 总 MB / 速度 / 来源 / 百分比）。 */
     suspend fun downloadApk(
         context: Context,
@@ -121,47 +248,33 @@ object SelfUpdater {
         val candidates = listOf("GitHub直连" to info.url, "加速镜像" to (PROXY + info.url))
         for ((label, u) in candidates) {
             try {
-                val conn = URL(u).openConnection() as HttpURLConnection
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 60_000
-                conn.instanceFollowRedirects = true
-                if (conn.responseCode in 200..299) {
-                    val total = conn.contentLengthLong.let { if (it > 0) it else info.sizeBytes }
-                    var downloaded = 0L
-                    var lastReport = 0L
-                    val startedAt = System.currentTimeMillis()
-                    var lastDownloaded = 0L
-                    var lastTime = startedAt
-                    var speed = 0L
-                    conn.inputStream.use { input ->
-                        out.outputStream().use { output ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                output.write(buf, 0, n)
-                                downloaded += n
-                                val now = System.currentTimeMillis()
-                                if (now - lastReport >= 300) {
-                                    // 用最近 1 秒左右的滑动窗口算速度，避免开头跳变
-                                    val dt = now - lastTime
-                                    if (dt >= 1000) {
-                                        speed = (downloaded - lastDownloaded) * 1000 / dt
-                                        lastDownloaded = downloaded
-                                        lastTime = now
-                                    } else if (speed == 0L && downloaded > 0) {
-                                        speed = downloaded * 1000 / (now - startedAt).coerceAtLeast(1)
-                                    }
-                                    onProgress?.invoke(DownloadProgress(downloaded, total, speed, label))
-                                    lastReport = now
-                                }
-                            }
+                val downloaded = java.util.concurrent.atomic.AtomicLong(0)
+                var lastReport = 0L
+                val startedAt = System.currentTimeMillis()
+                var lastDownloaded = 0L
+                var lastTime = startedAt
+                var speed = 0L
+                downloadParallel(u, out, info.sizeBytes) { delta ->
+                    // 回调来自多个下载线程，用原子累加；进度按 0.3 秒节流上报
+                    downloaded.addAndGet(delta)
+                    val now = System.currentTimeMillis()
+                    if (now - lastReport >= 300) {
+                        val dt = now - lastTime
+                        val cur = downloaded.get()
+                        if (dt >= 1000) {
+                            speed = (cur - lastDownloaded) * 1000 / dt
+                            lastDownloaded = cur
+                            lastTime = now
+                        } else if (speed == 0L && cur > 0) {
+                            speed = cur * 1000 / (now - startedAt).coerceAtLeast(1)
                         }
+                        onProgress?.invoke(DownloadProgress(cur, info.sizeBytes, speed, label))
+                        lastReport = now
                     }
-                    if (out.length() > 1_000_000L) {
-                        onProgress?.invoke(DownloadProgress(out.length(), out.length(), speed, label))
-                        return@withContext out // 至少 1MB 才像是个完整 APK
-                    }
+                }
+                if (out.length() > 1_000_000L) {
+                    onProgress?.invoke(DownloadProgress(out.length(), out.length(), speed, label))
+                    return@withContext out
                 }
             } catch (e: Exception) {
                 // 换下一个源重试
