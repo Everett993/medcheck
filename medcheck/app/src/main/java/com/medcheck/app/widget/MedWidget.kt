@@ -1,187 +1,131 @@
 package com.medcheck.app.widget
 
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.glance.GlanceId
-import androidx.glance.GlanceModifier
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
-import androidx.glance.action.clickable
-import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.cornerRadius
-import androidx.glance.background
-import androidx.glance.layout.Alignment
-import androidx.glance.layout.Column
-import androidx.glance.layout.Row
-import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.height
-import androidx.glance.layout.padding
-import androidx.glance.layout.width
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
+import android.content.Intent
+import android.widget.RemoteViews
+import com.medcheck.app.R
 import com.medcheck.app.data.MedRepository
+import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
 
 /**
  * 桌面大卡片：直接显示今天每个时段的状态，点卡片上的「打卡」就能打卡，不用打开 App。
+ *
+ * 采用原生 RemoteViews 实现（不再使用 Glance）：
+ * Glance 在部分国产系统桌面（MIUI 等）上会出现「载入窗口小部件时出现问题」，
+ * 原生 RemoteViews 是所有桌面都支持的最稳妥方案。
  * 打卡不可撤销；超时后点「补打卡」同样进确认流程（拍照/语音）。
- * 每次刷新（到点、打卡、设置变更）都从 [MedRepository] 重新读取当前数据并渲染。
  */
-class MedWidget : GlanceAppWidget() {
+class MedWidgetReceiver : AppWidgetProvider() {
 
-    override val sizeMode: SizeMode = SizeMode.Exact
-
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
-        // MIUI/折叠屏（如小米 MIX Flip）上桌面进程可能先于应用进程拉起 receiver，
-        // 数据读取一旦抛异常整个小组件就显示"载入出现问题"，这里兜底成空数据渲染
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        // 桌面进程可能先于应用进程拉起 receiver，数据读取失败时兜底成空数据
         val data = try {
             MedRepository.load(context)
         } catch (e: Exception) {
-            com.medcheck.app.data.MedRepository.empty()
+            MedRepository.empty()
         }
-        provideContent {
-            val states = remember { TimeLogic.todayStates(data) }
-            WidgetContent(states, data.medicines.associate { it.id to it.name })
+        val medNames = data.medicines.associate { it.id to it.name }
+        val states = try {
+            TimeLogic.todayStates(data)
+        } catch (e: Exception) {
+            emptyList()
         }
-    }
-}
-
-@Composable
-private fun WidgetContent(states: List<com.medcheck.app.data.SlotDayState>, medNames: Map<String, String>) {
-    val fg = ColorProvider(android.graphics.Color.WHITE)
-    val muted = ColorProvider(android.graphics.Color.parseColor("#B3FFFFFF"))
-    val bg = ColorProvider(android.graphics.Color.parseColor("#CC1F3B33"))
-
-    Column(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(bg)
-            .cornerRadius(20.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "药记",
-                style = TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            )
-            Spacer(GlanceModifier.width(8.dp))
-            val done = states.count { it.isDone }
-            Text(
-                text = "今日 $done/${states.size}",
-                style = TextStyle(color = muted, fontSize = 13.sp)
-            )
-        }
-        Spacer(GlanceModifier.height(8.dp))
-        if (states.isEmpty()) {
-            Text(text = "还没有设置时段，打开 App 添加", style = TextStyle(color = muted, fontSize = 13.sp))
-        } else {
-            states.take(4).forEach { state ->
-                SlotRow(state, medNames)
-                if (state != states.take(4).last()) Spacer(GlanceModifier.height(6.dp))
-            }
+        for (id in appWidgetIds) {
+            appWidgetManager.updateAppWidget(id, buildViews(context, states, medNames))
         }
     }
 }
 
-@Composable
-private fun SlotRow(state: com.medcheck.app.data.SlotDayState, medNames: Map<String, String>) {
-    val rec = state.checkIn
-    val medText = rec?.medName ?: state.slot.defaultMedId?.let { medNames[it] } ?: "未绑定药品"
-    val fg = ColorProvider(android.graphics.Color.WHITE)
-    val muted = ColorProvider(android.graphics.Color.parseColor("#B3FFFFFF"))
-    val green = ColorProvider(android.graphics.Color.parseColor("#7CE0B9"))
-    val amber = ColorProvider(android.graphics.Color.parseColor("#FFD54F"))
+/** 渲染一张卡片（今天前 4 个时段）。 */
+internal fun buildViews(context: Context, states: List<SlotDayState>, medNames: Map<String, String>): RemoteViews {
+    val views = RemoteViews(context.packageName, R.layout.widget_card)
+    val done = states.count { it.isDone }
+    views.setTextViewText(R.id.w_title, "药记")
+    views.setTextViewText(
+        R.id.w_summary,
+        if (states.isEmpty()) "" else "今日 $done/${states.size}"
+    )
 
-    val click = actionRunCallback<CheckInCallback>(actionParametersOf(SLOT_ID_KEY to state.slot.id))
-
-    val bgColor = when {
-        state.isDone -> ColorProvider(android.graphics.Color.parseColor("#33FFFFFF"))
-        state.isOverdue -> ColorProvider(android.graphics.Color.parseColor("#3DFF8A80"))
-        else -> ColorProvider(android.graphics.Color.parseColor("#33FFFFFF"))
+    // 清空旧的行，再按状态填充（最多 4 行）
+    views.removeAllViews(R.id.w_rows)
+    if (states.isEmpty()) {
+        views.addView(
+            R.id.w_rows,
+            rowViews(context, "还没有设置时段", "打开 App 添加", "", R.id.w_row_box, false, "")
+        )
+        return views
     }
-    Row(
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .background(bgColor)
-            .cornerRadius(14.dp)
-            .padding(horizontal = 12.dp, vertical = 12.dp)
-            .clickable(click),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = state.slot.name,
-                    style = TextStyle(color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                )
-                Spacer(GlanceModifier.width(6.dp))
-                Text(
-                    text = TimeLogic.fmtMin(state.slot.startMin) + "–" + TimeLogic.fmtMin(state.slot.endMin),
-                    style = TextStyle(color = muted, fontSize = 12.sp)
-                )
-            }
-            Text(text = medText, style = TextStyle(color = muted, fontSize = 13.sp))
+    for (state in states.take(4)) {
+        val rec = state.checkIn
+        val medText = rec?.medName
+            ?: state.slot.defaultMedId?.let { medNames[it] }
+            ?: "未绑定药品"
+        val status = when {
+            state.isDone ->
+                (if (rec?.late == true) "🕐 " else "✓ ") +
+                    TimeLogic.fmtTime(rec?.doneAt ?: 0L)
+            state.isOverdue -> "补打卡"
+            else -> "打卡 ▸"
         }
-        Text(
-            text = when {
-                state.isDone ->
-                    (if (rec?.late == true) "🕐 " else "✓ ") +
-                        (rec?.let { TimeLogic.fmtTime(it.doneAt) } ?: "")
-                state.isOverdue -> "补打卡"
-                else -> "打卡 ▸"
-            },
-            style = TextStyle(
-                color = when {
-                    state.isDone -> green
-                    state.isOverdue -> ColorProvider(android.graphics.Color.parseColor("#FF8A80"))
-                    else -> fg
-                },
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
-            ),
-            modifier = GlanceModifier.padding(start = 8.dp)
+        val rowId = android.view.View.generateViewId()
+        views.addView(
+            R.id.w_rows,
+            rowViews(
+                context,
+                state.slot.name + "  " + TimeLogic.fmtMin(state.slot.startMin) + "–" + TimeLogic.fmtMin(state.slot.endMin),
+                medText,
+                status,
+                rowId,
+                state.isDone,
+                state.slot.id
+            )
         )
     }
+    return views
 }
 
-private val SLOT_ID_KEY = ActionParameters.Key<String>("slot_id")
-
-class CheckInCallback : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val slotId = parameters[SLOT_ID_KEY] ?: return
-        if (MedRepository.findRecord(context, TimeLogic.dateStr(TimeLogic.today()), slotId) != null) {
-            return // 已打卡：不可重复、不可撤销
+/** 一行：圆角底 + 左侧时段名/药名 + 右侧状态。整行可点。 */
+private fun rowViews(
+    context: Context,
+    title: String,
+    sub: String,
+    status: String,
+    rowId: Int,
+    done: Boolean,
+    slotId: String
+): RemoteViews {
+    val row = RemoteViews(context.packageName, R.layout.widget_row)
+    row.setTextViewText(R.id.w_row_title, title)
+    row.setTextViewText(R.id.w_row_sub, sub)
+    row.setTextViewText(R.id.w_row_status, status)
+    row.setInt(
+        R.id.w_row_box, "setBackgroundResource",
+        if (done) R.drawable.widget_row_bg_done else R.drawable.widget_row_bg
+    )
+    row.setTextColor(
+        R.id.w_row_status,
+        if (status.startsWith("✓") || status.startsWith("🕐")) 0xFF7CE0B9.toInt()
+        else if (status == "补打卡") 0xFFFF8A80.toInt()
+        else 0xFFFFFFFF.toInt()
+    )
+    if (slotId.isNotEmpty()) {
+        val intent = Intent(context, com.medcheck.app.reminder.ActionReceiver::class.java).apply {
+            action = com.medcheck.app.reminder.ActionReceiver.ACTION_WIDGET_CHECK_IN
+            putExtra(com.medcheck.app.reminder.ActionReceiver.EXTRA_SLOT_ID, slotId)
+            putExtra(com.medcheck.app.reminder.ActionReceiver.EXTRA_DATE, TimeLogic.dateStr(TimeLogic.today()))
         }
-        WidgetUpdater.checkIn(context, slotId)
-        WidgetUpdater.updateAll(context)
+        val pi = PendingIntent.getBroadcast(
+            context,
+            slotId.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        row.setOnClickPendingIntent(R.id.w_row_box, pi)
     }
-}
-
-class MedWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = MedWidget()
-
-    // MIUI 有时只发 APPWIDGET_UPDATE 而不触发 Glance 的组合流程，
-    // 收到任何更新广播都主动刷新一次，保证小组件能载入内容
-    override fun onUpdate(context: Context, appWidgetManager: android.appwidget.AppWidgetManager, appWidgetIds: IntArray) {
-        super.onUpdate(context, appWidgetManager, appWidgetIds)
-        WidgetUpdater.updateAll(context)
-    }
+    return row
 }

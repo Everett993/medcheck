@@ -445,6 +445,17 @@ private fun SlotCard(state: SlotDayState, data: AppData) {
                 )
                 afterChange(context)
                 NotificationHelper.showDoneReceipt(context, record)
+                // 立即给一条明确的成功反馈（不依赖通知）
+                val how = when (kind) {
+                    EvidenceKind.PHOTO -> "拍照确认"
+                    EvidenceKind.VOICE -> "语音确认"
+                    else -> ""
+                }
+                android.widget.Toast.makeText(
+                    context,
+                    "✓ 打卡成功" + (if (record.late) "（🕐 补打卡）" else "") + (if (how.isNotEmpty()) " · $how" else ""),
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
             },
             onDismiss = { showEvidenceDialog = false }
         )

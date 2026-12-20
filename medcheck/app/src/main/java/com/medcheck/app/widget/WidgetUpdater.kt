@@ -6,21 +6,34 @@ import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.fullScreenCheckInIntent
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.NotificationHelper
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import androidx.glance.appwidget.updateAll
 
 /** 小组件 / 后台操作的统一入口：打卡（不可撤销）、刷新。 */
 object WidgetUpdater {
 
-    private val scope = CoroutineScope(Dispatchers.Main.immediate)
-
     /** 刷新所有桌面小组件（不阻塞调用方；如果当前没有拖动小组件实例，会静默忽略异常） */
     fun updateAll(context: Context) {
         val app = context.applicationContext
-        scope.launch {
-            runCatching { MedWidget().updateAll(app) }
+        try {
+            val mgr = android.appwidget.AppWidgetManager.getInstance(app)
+            val ids = mgr.getAppWidgetIds(
+                android.content.ComponentName(app, MedWidgetReceiver::class.java)
+            )
+            if (ids.isEmpty()) return
+            val data = try {
+                MedRepository.load(app)
+            } catch (e: Exception) {
+                MedRepository.empty()
+            }
+            val medNames = data.medicines.associate { it.id to it.name }
+            val states = try {
+                TimeLogic.todayStates(data)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val views = com.medcheck.app.widget.buildViews(app, states, medNames)
+            mgr.updateAppWidget(android.content.ComponentName(app, MedWidgetReceiver::class.java), views)
+        } catch (e: Exception) {
+            // 没有小组件实例 / 桌面未就绪时静默忽略
         }
     }
 

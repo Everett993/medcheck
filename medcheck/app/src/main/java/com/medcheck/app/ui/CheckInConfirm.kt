@@ -133,10 +133,14 @@ fun CheckInConfirmDialog(
         }
         runCatching { recorder?.release() }
         recorder = null
-        if (!stopOk || recordedSecs < 1) {
+        // 有些机型 stop() 抛异常但其实写入了有效音频；再看文件大小兜底
+        val fLen = try { f?.let { EvidenceStore.file(context, it).length() } ?: 0L } catch (e: Exception) { 0L }
+        val hasAudio = (stopOk && recordedSecs >= 1) || fLen > 2048L
+        if (!hasAudio) {
             // 录音太短或无效：丢弃文件，不打卡，给出提示
             if (f != null) EvidenceStore.delete(context, f)
-            message = "录音太短了，请按住按钮说一句话再松手"
+            message = if (stopOk) "录音太短了，请按住按钮说一句话再松手"
+                      else "没有录到声音（${if (fLen in 1..2048) "文件只有 ${fLen}B" else "启动失败"}），请按住按钮说一句话再松手"
         } else if (f != null) {
             finish(EvidenceKind.VOICE, f)
         }
