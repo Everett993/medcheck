@@ -67,6 +67,20 @@
                 android:resource="@xml/med_widget_info" />
         </receiver>
 
+        <!-- 小组件列表数据源（所有时段、可滚动） -->
+        <service
+            android:name=".widget.MedWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- 小组件「拍照打卡」透明中转页：点卡片直接调相机，拍完自动记录退出 -->
+        <activity
+            android:name=".widget.WidgetPhotoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MedCheck.FullScreen" />
+
         <!-- 打卡完成后的“已打卡 / 撤销”后台接收器 -->
         <receiver
             android:name=".reminder.ActionReceiver"
