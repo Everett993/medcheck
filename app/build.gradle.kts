@@ -13,8 +13,10 @@ android {
         applicationId = "com.medcheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 17
+        versionName = "2.7"
+        // App 名称自动带上版本号（如"药记 v1.5"），升版本只改上面的 versionName
+        resValue("string", "app_name", "药记 v${versionName}")
     }
 
     buildTypes {
@@ -57,9 +59,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
-
-    // Glance（桌面小组件 / 通知栏）
-    implementation("androidx.glance:glance-appwidget:1.2.0")
 
     // Compose 主界面
     implementation(platform("androidx.compose:compose-bom:2024.11.00"))

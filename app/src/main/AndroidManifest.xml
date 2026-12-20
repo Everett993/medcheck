@@ -5,6 +5,14 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 打卡佐证：语音确认（按住说话）需要录音权限 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 精确闹钟：让"到点吃药"准时触发，不被系统休眠延迟（需在系统设置里授予"闹钟和提醒"权限） -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 应用内自动更新：下载新版本 APK 后弹系统安装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".App"
@@ -14,6 +22,17 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.MedCheck">
+
+        <!-- 供相机写入佐证照片用的 FileProvider -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"
@@ -25,10 +44,20 @@
             </intent-filter>
         </activity>
 
+        <!-- 锁屏全屏打卡界面（由 full-screen intent 触发，锁屏时直接弹出） -->
+        <activity
+            android:name=".CheckInActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.MedCheck.FullScreen" />
+
         <!-- 桌面小组件 -->
+        <!-- 注意：小组件 receiver 必须 exported=true，否则系统桌面无法发现/绑定，小组件无法添加或显示 -->
         <receiver
             android:name=".widget.MedWidgetReceiver"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -37,6 +66,20 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/med_widget_info" />
         </receiver>
+
+        <!-- 小组件列表数据源（所有时段、可滚动） -->
+        <service
+            android:name=".widget.MedWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- 小组件「拍照打卡」透明中转页：点卡片直接调相机，拍完自动记录退出 -->
+        <activity
+            android:name=".widget.WidgetPhotoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MedCheck.FullScreen" />
 
         <!-- 打卡完成后的“已打卡 / 撤销”后台接收器 -->
         <receiver
