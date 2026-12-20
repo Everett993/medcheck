@@ -1,0 +1,51 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Resolve version
+        id: ver
+        run: echo "ver=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Rename APK with version
+        run: mv app/build/outputs/apk/debug/app-debug.apk "yaoji-v${{ steps.ver.outputs.ver }}-debug.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaoji-v${{ steps.ver.outputs.ver }}-debug
+          path: yaoji-v${{ steps.ver.outputs.ver }}-debug.apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 药记 v${{ steps.ver.outputs.ver }} · build-${{ github.run_number }}
+          body: "自动构建的 APK，下载后直接安装即可。"
+          files: yaoji-v${{ steps.ver.outputs.ver }}-debug.apk
