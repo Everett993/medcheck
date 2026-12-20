@@ -5,10 +5,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,8 +64,10 @@ fun CheckInConfirmDialog(
 ) {
     val context = LocalContext.current
 
-    var recording by remember { mutableStateOf(false) }
-    var recordedSecs by remember { mutableStateOf(0) }
+    var recording by remember { mutableStateOf(false) }   // 用户已进入录音流程（点了开始）
+    var startOk by remember { mutableStateOf(false) }     // 录音器真正启动成功
+    var elapsedSecs by remember { mutableStateOf(0) }     // 真实秒数
+    var maxAmp by remember { mutableStateOf(0) }          // 录音期间最大振幅：诊断"没采到声音"
     // 操作反馈（错误/提示），如"太短了，请按住说一句话"
     var message by remember { mutableStateOf("") }
     // 授权回调后递增，强制刷新权限状态
@@ -98,7 +99,7 @@ fun CheckInConfirmDialog(
     }
 
     fun startRecord() {
-        if (recording) return
+        if (recorder != null) return
         val file = EvidenceStore.newFileName("m4a")
         try {
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
@@ -112,37 +113,49 @@ fun CheckInConfirmDialog(
             r.start()
             recorder = r
             recordFile = file
+            startOk = true
+            elapsedSecs = 0
+            maxAmp = 0
             message = ""
         } catch (e: Exception) {
-            // 启动失败要给明确反馈，不能静默
-            message = "录音启动失败：${e.message ?: "未知错误"}，请重试"
             runCatching { recorder?.release() }
             recorder = null
             recordFile = null
+            startOk = false
+            recording = false // 启动失败必须退出"录音中"，按钮绝不能卡住
+            val why = e.message ?: "未知错误"
+            message = "录音启动失败：$why"
+            Toast.makeText(context, "录音启动失败：$why", Toast.LENGTH_LONG).show()
         }
     }
 
     fun stopRecord() {
+        val r = recorder
         val f = recordFile
+        recorder = null
         recordFile = null
+        startOk = false
+        if (r == null || f == null) {
+            message = "录音没有启动成功，请再点一次开始"
+            return
+        }
         val stopOk = try {
-            recorder?.stop()
+            r.stop()
             true
         } catch (e: Exception) {
             false // 太短 / 没采到有效音频，stop() 会抛异常
         }
-        runCatching { recorder?.release() }
-        recorder = null
-        // 有些机型 stop() 抛异常但其实写入了有效音频；再看文件大小兜底
+        runCatching { r.release() }
         val fLen = try { f?.let { EvidenceStore.file(context, it).length() } ?: 0L } catch (e: Exception) { 0L }
-        val hasAudio = (stopOk && recordedSecs >= 1) || fLen > 2048L
-        if (!hasAudio) {
-            // 录音太短或无效：丢弃文件，不打卡，给出提示
-            if (f != null) EvidenceStore.delete(context, f)
-            message = if (stopOk) "录音太短了，请按住按钮说一句话再松手"
-                      else "没有录到声音（${if (fLen in 1..2048) "文件只有 ${fLen}B" else "启动失败"}），请按住按钮说一句话再松手"
-        } else if (f != null) {
+
+        // 文件大小是唯一可信标准：AAC 128kbps 每秒约 16KB，2KB 阈值很安全。
+        // 有些机型 stop() 抛异常但其实写入了有效音频 —— 只要文件够大就接受。
+        if (fLen > 2048L) {
             finish(EvidenceKind.VOICE, f)
+        } else {
+            EvidenceStore.delete(context, f)
+            val ampHint = if (maxAmp > 1000) "" else "；且全程没有检测到声音输入（麦克风可能被其他应用占用，或权限被设为仅本次）"
+            message = "没有录到有效声音（文件只有 ${fLen}B$ampHint）。请重试。"
         }
     }
 
@@ -153,13 +166,17 @@ fun CheckInConfirmDialog(
         }
     }
 
-    // 每 0.5s 刷新录音时长显示
-    LaunchedEffect(recording) {
-        if (recording) {
-            recordedSecs = 0
-            while (recording) {
-                delay(500)
-                recordedSecs++
+    // 每秒刷新时长 + 采样最大振幅（诊断麦克风是否真的在收音）
+    LaunchedEffect(startOk) {
+        if (startOk) {
+            while (recorder != null) {
+                delay(1000)
+                elapsedSecs++
+                val r = recorder
+                if (r != null) {
+                    val a = try { r.maxAmplitude } catch (e: Exception) { 0 }
+                    if (a > maxAmp) maxAmp = a
+                }
             }
         }
     }
@@ -167,8 +184,21 @@ fun CheckInConfirmDialog(
     val hasAudioPermission = audioTick >= 0 && // 依赖 audioTick：授权后立即重组刷新
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    // 录音中也允许取消：丢弃半截录音，绝不卡住用户
+    fun cancelRecording() {
+        if (recording) {
+            recording = false
+            runCatching { recorder?.stop() }
+            runCatching { recorder?.release() }
+            recorder = null
+            recordFile?.let { EvidenceStore.delete(context, it) }
+            recordFile = null
+            startOk = false
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = { if (!recording) onDismiss() },
+        onDismissRequest = { cancelRecording(); onDismiss() },
         title = { Text(if (late) "补打卡 · 「$slotName」" else "确认「$slotName」已服用") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -232,7 +262,7 @@ fun CheckInConfirmDialog(
                     }
                 }
 
-                // 语音佐证（按住说话）
+                // 语音佐证（点一下开始 → 说话 → 再点一下结束；不再用"按住"，避免手势不可靠）
                 if (!hasAudioPermission) {
                     OutlinedButton(
                         onClick = { requestAudio.launch(Manifest.permission.RECORD_AUDIO) },
@@ -242,41 +272,41 @@ fun CheckInConfirmDialog(
                         Text("🎤 语音确认需要麦克风权限，点此授权", textAlign = TextAlign.Center)
                     }
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(72.dp)
-                            .background(
-                                if (recording) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.secondary,
-                                RoundedCornerShape(18.dp)
-                            )
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onPress = {
-                                        if (!recording) {
-                                            recording = true
-                                            startRecord() // 同步启动，确保松手前录音器已就绪
-                                            // 等待手指抬起（或取消），结束录音
-                                            tryAwaitRelease()
-                                            if (recording) {
-                                                recording = false
-                                                stopRecord()
-                                            }
-                                        }
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
+                    Button(
+                        onClick = {
+                            if (!recording) {
+                                recording = true
+                                startRecord()
+                            } else if (startOk) {
+                                recording = false
+                                stopRecord()
+                            } else {
+                                // start() 还没成功就点了结束（或启动失败）：当作取消，不能静默
+                                recording = false
+                                message = "录音没有就绪，请重新点击开始"
+                                runCatching { recorder?.stop() }
+                                runCatching { recorder?.release() }
+                                recorder = null
+                                recordFile?.let { EvidenceStore.delete(context, it) }
+                                recordFile = null
+                                startOk = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (recording) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        )
                     ) {
                         Text(
-                            if (recording) "● 录音中… ${recordedSecs}秒，松手完成"
-                            else "🎤  按住说话确认（松手即打卡）",
-                            color = MaterialTheme.colorScheme.onSecondary,
-                            fontSize = 18.sp,
+                            if (recording) "● 录音中 ${elapsedSecs}秒 — 说过话后，再点一下完成打卡"
+                            else "🎤  语音确认：点一下开始说话",
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         )
                     }
                 }
@@ -289,7 +319,7 @@ fun CheckInConfirmDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = { if (!recording) onDismiss() }) { Text("取消打卡") }
+            TextButton(onClick = { cancelRecording(); onDismiss() }) { Text(if (recording) "取消录音" else "取消打卡") }
         }
     )
 }
