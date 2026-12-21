@@ -48,7 +48,7 @@ class WidgetPhotoActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MedCheckTheme {
-                Surface(color = Color(0xCC101820), modifier = Modifier.fillMaxSize()) {
+                Surface(color = com.medcheck.app.ui.PaperColors.Paper, modifier = Modifier.fillMaxSize()) {
                     WidgetPhotoScreen(
                         slotId = intent.getStringExtra(EXTRA_SLOT_ID),
                         date = intent.getStringExtra(EXTRA_DATE),
@@ -123,7 +123,7 @@ private fun WidgetPhotoScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(message, color = Color.White, fontSize = 16.sp)
+        Text(message, color = com.medcheck.app.ui.PaperColors.Ink, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     }
 }
 

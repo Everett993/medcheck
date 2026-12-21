@@ -213,7 +213,7 @@ object NotificationHelper {
         ensureChannels(context)
         val app = context.applicationContext
         val title = app.getString(R.string.notif_done_title, record.slotName)
-        val lateTag = if (record.late) "🕐 补打卡 · " else ""
+        val lateTag = if (record.late) "补打卡 · " else ""
         val text = lateTag + app.getString(R.string.notif_done_text, record.medName + (if (record.medDose.isNotBlank()) " · " + record.medDose else ""))
         val builder = NotificationCompat.Builder(app, CHANNEL_DONE)
             .setSmallIcon(R.drawable.ic_check)

@@ -100,6 +100,15 @@ fun CheckInConfirmDialog(
 
     fun startRecord() {
         if (recorder != null) return
+        // 启动前二次检查麦克风权限：MIUI"仅本次"授权过期或被撤销时，
+        // MediaRecorder.start() 可能看似成功却不写入任何数据，导致后续静默失败。
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            recording = false
+            startOk = false
+            message = "未获得麦克风权限，请先点击\"语音确认需要麦克风权限，点此授权\""
+            Toast.makeText(context, "未获得麦克风权限，请先授权后再录音", Toast.LENGTH_LONG).show()
+            return
+        }
         val file = EvidenceStore.newFileName("m4a")
         try {
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
@@ -148,14 +157,25 @@ fun CheckInConfirmDialog(
         runCatching { r.release() }
         val fLen = try { f?.let { EvidenceStore.file(context, it).length() } ?: 0L } catch (e: Exception) { 0L }
 
+        // 最短录音保护：少于 1 秒直接判定太短，避免 stop() 因无有效音频抛异常。
+        if (elapsedSecs < 1) {
+            EvidenceStore.delete(context, f)
+            message = "录音太短，请再说一遍（说话后再点完成）"
+            Toast.makeText(context, "录音太短，请再说一遍", Toast.LENGTH_LONG).show()
+            return
+        }
+
         // 文件大小是唯一可信标准：AAC 128kbps 每秒约 16KB，2KB 阈值很安全。
         // 有些机型 stop() 抛异常但其实写入了有效音频 —— 只要文件够大就接受。
+        // 注意：maxAmplitude 在部分机型（尤其 MIUI，AAC 编码）上始终返回 0，
+        // 不能作为"没录到声音"的证据，只作为辅助提示。
         if (fLen > 2048L) {
             finish(EvidenceKind.VOICE, f)
         } else {
             EvidenceStore.delete(context, f)
-            val ampHint = if (maxAmp > 1000) "" else "；且全程没有检测到声音输入（麦克风可能被其他应用占用，或权限被设为仅本次）"
-            message = "没有录到有效声音（文件只有 ${fLen}B$ampHint）。请重试。"
+            val ampHint = if (maxAmp > 1000) "" else "（部分麦克风无法返回振幅，此项仅供参考）"
+            message = "没有录到有效声音（文件只有 ${fLen}B，$ampHint）。请重试。"
+            Toast.makeText(context, "没有录到有效声音，请重试", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -199,7 +219,11 @@ fun CheckInConfirmDialog(
 
     AlertDialog(
         onDismissRequest = { cancelRecording(); onDismiss() },
-        title = { Text(if (late) "补打卡 · 「$slotName」" else "确认「$slotName」已服用") },
+        containerColor = PaperColors.Card,
+        titleContentColor = PaperColors.Ink,
+        textContentColor = PaperColors.Ink,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text(if (late) "补打卡 · 「$slotName」" else "确认「$slotName」已服用", fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -236,7 +260,7 @@ fun CheckInConfirmDialog(
                         modifier = Modifier.fillMaxWidth().height(72.dp),
                         shape = RoundedCornerShape(18.dp)
                     ) {
-                        Text("✓  直接打卡", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text("直接打卡", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
 
@@ -257,7 +281,7 @@ fun CheckInConfirmDialog(
                     )
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("📷  拍照确认", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text("拍照确认", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                         Text("拍一下正在吃的药（或药盒）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
                     }
                 }
@@ -269,7 +293,7 @@ fun CheckInConfirmDialog(
                         modifier = Modifier.fillMaxWidth().height(60.dp),
                         shape = RoundedCornerShape(18.dp)
                     ) {
-                        Text("🎤 语音确认需要麦克风权限，点此授权", textAlign = TextAlign.Center)
+                        Text("语音确认需要麦克风权限，点此授权", textAlign = TextAlign.Center, color = PaperColors.Orange, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Button(
@@ -301,8 +325,8 @@ fun CheckInConfirmDialog(
                         )
                     ) {
                         Text(
-                            if (recording) "● 录音中 ${elapsedSecs}秒 — 说过话后，再点一下完成打卡"
-                            else "🎤  语音确认：点一下开始说话",
+                            if (recording) "录音中 ${elapsedSecs}秒 — 说过话后，再点一下完成打卡"
+                            else "语音确认：点一下开始说话",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,

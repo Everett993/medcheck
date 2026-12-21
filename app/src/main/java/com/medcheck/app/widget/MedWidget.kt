@@ -10,12 +10,7 @@ import com.medcheck.app.R
 
 /**
  * 桌面大卡片：显示今天全部时段（可上下滚动），点某一行直接拍照打卡，不用打开 App。
- *
- * 采用原生 RemoteViews + ListView（RemoteViewsService）实现：
- * - Glance 在部分国产系统桌面（MIUI 等）会出现「载入窗口小部件时出现问题」，已弃用；
- * - ListView 让小组件能显示所有时段并上下滑动（之前 LinearLayout 只能放 4 行）。
- * 每行的点击通过 setPendingIntentTemplate + setOnClickFillInIntent 派发到
- * [WidgetPhotoActivity]（拍照打卡）或补打卡流程。
+ * v2.8 药盒抽屉：暖米纸底 + 彩色标签耳叠卡，和 App 主界面同款视觉。
  */
 class MedWidgetReceiver : AppWidgetProvider() {
 

@@ -7,7 +7,8 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="@string/app_name"
-        android:textColor="#FFFFFFFF"
-        android:textSize="14sp" />
+        android:text="药记"
+        android:textColor="#FF2A2018"
+        android:textSize="15sp"
+        android:textStyle="bold" />
 </FrameLayout>

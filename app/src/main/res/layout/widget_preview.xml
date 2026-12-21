@@ -9,14 +9,15 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="@string/app_name"
-            android:textColor="#FFFFFFFF"
+            android:text="药记 · 今日用药"
+            android:textColor="#FF2A2018"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -24,31 +25,78 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/widget_status_preview"
-            android:textColor="#B3FFFFFF"
-            android:textSize="12sp" />
+            android:textColor="#FFC2410C"
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:background="@drawable/widget_row_bg"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="10dp"
-        android:text="@string/widget_preview_row1"
-        android:textColor="#FFFFFFFF"
-        android:textSize="14sp"
-        android:textStyle="bold" />
+        android:paddingStart="6dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
 
-    <TextView
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="68dp"
+            android:gravity="center"
+            android:background="@drawable/widget_ear_pine"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:text="早餐药"
+            android:textColor="#FF2A2018"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="10dp"
+            android:text="@string/widget_preview_row1"
+            android:textColor="#FF2A2018"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:background="@drawable/widget_row_bg"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="10dp"
-        android:text="@string/widget_preview_row2"
-        android:textColor="#FFFFFFFF"
-        android:textSize="14sp"
-        android:textStyle="bold" />
+        android:paddingStart="6dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="68dp"
+            android:gravity="center"
+            android:background="@drawable/widget_ear_lilac"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:text="睡前针"
+            android:textColor="#FF2A2018"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="10dp"
+            android:text="@string/widget_preview_row2"
+            android:textColor="#FF2A2018"
+            android:textSize="13sp" />
+    </LinearLayout>
 </LinearLayout>

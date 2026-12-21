@@ -11,14 +11,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -30,8 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.medcheck.app.data.EvidenceKind
@@ -40,7 +45,9 @@ import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.NotificationHelper
+import com.medcheck.app.ui.AppIcons
 import com.medcheck.app.ui.CheckInConfirmDialog
+import com.medcheck.app.ui.PaperColors
 import com.medcheck.app.widget.WidgetUpdater
 import kotlinx.coroutines.delay
 
@@ -50,6 +57,7 @@ import kotlinx.coroutines.delay
  *
  * 通过 full-screen intent 触发（见 NotificationHelper.showDueNotification），
  * 仅当手机处于锁屏状态时系统才会真正全屏弹出；解锁状态则降级为普通通知。
+ * v2.8：暖米纸感「药盒抽屉」风格，与主界面一致。
  */
 class CheckInActivity : ComponentActivity() {
 
@@ -102,11 +110,11 @@ private fun LockCheckInScreen(
         ?: slot?.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
 
     val isInjection = med?.kind == MedKind.INJECTION
-    var showEvidenceDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showEvidenceDialog by remember { mutableStateOf(false) }
     // 是否补打卡：该时段已过结束时间（当天）仍未打卡
     val isLate = slot != null && TimeLogic.isToday(day) && TimeLogic.todayMin() >= slot.endMin
-    // 打卡成功的全屏反馈：非空时显示大 ✓ 提示，1.2 秒后自动关闭，让用户明确知道记上了
-    var doneMsg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    // 打卡成功的全屏反馈：非空时显示大号反馈，1.2 秒后自动关闭
+    var doneMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(doneMsg) {
         if (doneMsg != null) {
@@ -115,113 +123,163 @@ private fun LockCheckInScreen(
         }
     }
 
+    // 暖米纸底 + 顶部柔和暖光
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE61F3B33)),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFF6E9), PaperColors.Paper, Color(0xFFF3E7D5))
+                )
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (doneMsg != null) {
             // ===== 成功反馈页 =====
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(text = "✓", fontSize = 72.sp, color = Color(0xFF7CE0B9), fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(14.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 32.dp)) {
+                Box(
+                    Modifier.size(92.dp).background(PaperColors.Pine, RoundedCornerShape(30.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(AppIcons.Check, contentDescription = "已完成", tint = PaperColors.PineLight, modifier = Modifier.size(48.dp))
+                }
+                Spacer(Modifier.height(22.dp))
                 Text(
                     text = doneMsg ?: "",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
+                    color = PaperColors.Ink,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "记录已保存，可以放心锁屏了",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xCCFFFFFF)
+                    fontSize = 15.sp,
+                    color = PaperColors.Sub
                 )
             }
         } else {
-            // ===== 打卡操作页 =====
+            // ===== 打卡操作页：暖纸大卡 =====
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 22.dp)
+                    .background(PaperColors.Card, RoundedCornerShape(30.dp))
+                    .padding(horizontal = 22.dp, vertical = 26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-            Text(
-                text = if (isInjection) "💉" else "💊",
-                fontSize = 52.sp
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = if (isInjection) "该打针了" else "该吃药了",
-                style = MaterialTheme.typography.headlineLarge,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(8.dp))
-            if (slot != null) {
-                Text(
-                    text = slot.name + "  " + TimeLogic.fmtMin(slot.startMin) + "–" + TimeLogic.fmtMin(slot.endMin),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xCCFFFFFF)
-                )
-            }
-            if (med != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = med.name + if (med.dose.isNotBlank()) " · " + med.dose else "",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color(0xCCFFFFFF)
-                )
-            }
-            Spacer(Modifier.height(40.dp))
+                // 彩色标签耳：时段名
+                Box(
+                    Modifier
+                        .background(PaperColors.Apricot, RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        slot?.name ?: "本次用药",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PaperColors.ChipText
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
 
-            Button(
-                onClick = {
-                    if (slot != null) {
-                        // 强绑定 或 补打卡：都要先拍照/语音确认
-                        if (data.strongBinding || isLate) {
-                            showEvidenceDialog = true
-                        } else {
-                            MedRepository.checkIn(context, day, slot, med)
-                            afterLockCheckIn(context)
-                            doneMsg = (if (isInjection) "打针已记录" else "吃药已记录") +
-                                (med?.let { " · " + it.name } ?: "")
+                // 药品 / 针图标
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .background(if (isInjection) PaperColors.PineSoft else PaperColors.OrangeSoft, RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (isInjection) AppIcons.Drop else AppIcons.Pill,
+                        contentDescription = if (isInjection) "注射" else "药片",
+                        tint = if (isInjection) PaperColors.Pine else PaperColors.Orange,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = if (isInjection) "该打针了" else "该吃药了",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = PaperColors.Ink,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (slot != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = TimeLogic.fmtMin(slot.startMin) + " – " + TimeLogic.fmtMin(slot.endMin),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Thin,
+                        color = PaperColors.Sub,
+                        letterSpacing = 1.sp
+                    )
+                }
+                if (med != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = med.name + if (med.dose.isNotBlank()) " · " + med.dose else "",
+                        fontSize = 17.sp,
+                        color = PaperColors.Ink,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(26.dp))
+
+                // 主行动：陶土橙药丸胶囊
+                Button(
+                    onClick = {
+                        if (slot != null) {
+                            if (data.strongBinding || isLate) {
+                                showEvidenceDialog = true
+                            } else {
+                                MedRepository.checkIn(context, day, slot, med)
+                                afterLockCheckIn(context)
+                                doneMsg = (if (isInjection) "打针已记录" else "吃药已记录") +
+                                    (med?.let { " · " + it.name } ?: "")
+                            }
                         }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isLate) Color(0xFFB3261E) else PaperColors.Orange,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (isLate) "补打卡 · 需拍照或语音" else "现在打卡",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 19.sp,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Icon(AppIcons.ArrowRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF7CE0B9),
-                    contentColor = Color(0xFF00382C)
-                )
-            ) {
-                Text(
-                    if (isLate) "补打卡（需拍照/语音）" else "现在打卡 ✓",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp),
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xEEFFFFFF))
-            ) {
-                Text(
-                    "稍后再说",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 18.sp
-                )
-            }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text("稍后再说", fontSize = 17.sp, color = PaperColors.Sub, fontWeight = FontWeight.SemiBold)
+                }
+                if (data.strongBinding) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "强绑定已开启 · 打卡需拍照或语音确认",
+                        fontSize = 12.sp,
+                        color = PaperColors.Sub,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }
@@ -242,10 +300,9 @@ private fun LockCheckInScreen(
                     )
                     afterLockCheckIn(context)
                     NotificationHelper.showDoneReceipt(context, record)
-                    // 拍照/语音确认也给出明确的成功反馈（同非强绑定路径）
                     doneMsg = (if (isInjection) "打针已记录" else "吃药已记录") +
                         (med?.let { " · " + it.name } ?: "") +
-                        (if (kind == EvidenceKind.PHOTO) "（拍照 ✓）" else if (kind == EvidenceKind.VOICE) "（语音 ✓）" else "")
+                        (if (kind == EvidenceKind.PHOTO) "（拍照确认）" else if (kind == EvidenceKind.VOICE) "（语音确认）" else "")
                 }
             },
             onDismiss = { showEvidenceDialog = false }

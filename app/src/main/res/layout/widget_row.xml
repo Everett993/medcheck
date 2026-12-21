@@ -1,45 +1,72 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 药盒抽屉一行：左边彩色标签耳（时段名）+ 右边状态；整体是暖纸白卡 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_row_box"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="4dp"
+    android:layout_marginTop="6dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
     android:background="@drawable/widget_row_bg"
-    android:paddingStart="12dp"
+    android:paddingStart="6dp"
     android:paddingEnd="12dp"
-    android:paddingTop="9dp"
-    android:paddingBottom="9dp">
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
 
-    <LinearLayout
-        android:layout_width="match_parent"
+    <!-- 彩色标签耳：时段名 -->
+    <TextView
+        android:id="@+id/w_row_title"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:minWidth="68dp"
+        android:gravity="center"
+        android:background="@drawable/widget_ear_apricot"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp"
+        android:text="早餐药"
+        android:textColor="#FF2A2018"
+        android:textSize="14sp"
+        android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/w_row_title"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="时段"
-            android:textColor="#FFFFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+    <!-- 中间：药品 + 时间 -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="10dp"
+        android:orientation="vertical">
 
         <TextView
             android:id="@+id/w_row_sub"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="药品"
-            android:textColor="#B3FFFFFF"
+            android:text="二甲双胍 · 1 片"
+            android:textColor="#FF2A2018"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/w_row_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:text="07:00 – 09:00"
+            android:textColor="#FF6B5B4E"
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- 右侧状态 -->
     <TextView
         android:id="@+id/w_row_status"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical|end"
-        android:text="打卡 ▸"
-        android:textColor="#FFFFFFFF"
-        android:textSize="15sp"
+        android:layout_marginStart="8dp"
+        android:text="打卡"
+        android:textColor="#FFC2410C"
+        android:textSize="14sp"
         android:textStyle="bold" />
-</FrameLayout>
+</LinearLayout>

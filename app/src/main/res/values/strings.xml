@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_label">药记 · 用药打卡卡片</string>
-    <string name="widget_desc">大卡片显示今天各时段，点卡片直接打卡（拍照/语音确认）</string>
+    <string name="widget_desc">暖米纸药盒抽屉：彩色标签耳显示今天各时段，点一行直接拍照打卡</string>
     <string name="widget_status_preview">今日 1/4</string>
-    <string name="widget_preview_row1">早餐药  07:00–09:00 · 点此打卡</string>
-    <string name="widget_preview_row2">睡前针  21:00–23:00 · 点此打卡</string>
+    <string name="widget_preview_row1">二甲双胍 · 1 片</string>
+    <string name="widget_preview_row2">甘精胰岛素 · 10 单位</string>
     <string name="widget_empty">今天没有要吃的药</string>
     <string name="widget_add">点击添加药品</string>
     <string name="widget_done">已打卡</string>
