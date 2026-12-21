@@ -1,5 +1,7 @@
 # 药记 v2.8 变更说明（药盒抽屉 · 暖米纸感）
 
+> **v2.81**（versionCode 19）：与 v2.8 内容相同，仅把版本号升到 2.81 以便与首个有闪退的 v2.8(versionCode 18) 区分；含负 padding 闪退修复。
+
 基于 v2.7（versionCode 17）→ v2.8（versionCode 18），全部改动均在 `药记/medcheck-v2.8/`。
 
 ## 一、设计语言
