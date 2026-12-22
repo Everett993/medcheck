@@ -434,32 +434,21 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                 val doneGroups = groupEars(doneList, states) { st -> earToneOf(st, states) }
                 // 下面这些先画，等于垫在最底层：最下面、最远的待服耳朵；最后画 front，压在它们上面
                 val laterGroups = groupEars(later.reversed(), states) { st -> earToneOf(st, states) }
-                Box(Modifier.fillMaxWidth()) {
-                    Column {
-                        doneGroups.forEachIndexed { gi, g ->
-                            EarStack(g, ::pickEar)
-                            if (gi != doneGroups.lastIndex) Spacer(Modifier.height(24.dp))
-                        }
-                        Column(
-                            modifier = Modifier.fillMaxWidth().offset(y = if (doneGroups.isNotEmpty()) (-24).dp else 0.dp),
-                            verticalArrangement = Arrangement.spacedBy((-24).dp)
-                        ) {
-                            laterGroups.forEach { EarStack(it, ::pickEar) }
-                            val gap = if (laterGroups.isNotEmpty()) 24 else 0
-                            Box(Modifier.padding(top = gap.dp)) {
-                                if (front != null) {
-                                    ExpandedCard(
-                                        state = front,
-                                        data = data,
-                                        nowMillis = nowMillis,
-                                        index = states.indexOf(front) + 1,
-                                        total = states.size
-                                    )
-                                } else if (doneList.isEmpty()) {
-                                    CompletedAllCard(states.size)
-                                }
-                            }
-                        }
+                // 所有折叠耳（已打卡各组在前、待服各组在后）放同一个负间距 Column：每张耳都真实上叠 24dp，
+                // 不再用 offset（offset 不改布局占位，会让相邻卡之间露出纸色缝隙）；展开卡紧贴其下同属一列。
+                Column(verticalArrangement = Arrangement.spacedBy((-24).dp)) {
+                    doneGroups.forEach { EarStack(it, ::pickEar) }
+                    laterGroups.forEach { EarStack(it, ::pickEar) }
+                    if (front != null) {
+                        ExpandedCard(
+                            state = front,
+                            data = data,
+                            nowMillis = nowMillis,
+                            index = states.indexOf(front) + 1,
+                            total = states.size
+                        )
+                    } else if (doneList.isEmpty()) {
+                        CompletedAllCard(states.size)
                     }
                 }
             }
@@ -517,14 +506,12 @@ private fun groupEars(list: List<SlotDayState>, all: List<SlotDayState>, toneOf:
     return out
 }
 
-/** 一组同色叠放的收起耳：组内每张耳下一层上移 24dp，与组间 24dp 间距配合，不露纸色缝隙。 */
+/** 一组叠放的收起耳：每个 ear 是 Column 的独立子项，靠负间距（-24dp）逐张上叠，不露纸色缝隙。 */
 @Composable
 private fun EarStack(group: EarGroup, onPick: (SlotDayState) -> Unit) {
-    group.items.forEachIndexed { i, st ->
-        val top = i == 0
+    group.items.forEach { st ->
         Box(
             Modifier.fillMaxWidth()
-                .offset(y = if (top) 0.dp else (-24).dp)
                 .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                 .background(group.tone.bg)
                 .clickable { onPick(st) }

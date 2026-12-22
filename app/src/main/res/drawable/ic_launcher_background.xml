@@ -4,17 +4,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 暖米纸底 -->
+    <!-- 新图标纯白底（绿环 + 红白胶囊 + 日历打勾） -->
     <path
-        android:fillColor="#FAF6EE"
+        android:fillColor="#FFFFFF"
         android:pathData="M0,0h108v108h-108z" />
-    <!-- 左上柔白高光 -->
-    <path
-        android:fillColor="#FFFDF8"
-        android:fillAlpha="0.55"
-        android:pathData="M0,0h108v30c-42,14 -70,20 -108,24z" />
-    <!-- 右下暖杏色角 -->
-    <path
-        android:fillColor="#F3E3CB"
-        android:pathData="M108,70v38h-38c16,-9 28,-20 38,-38z" />
 </vector>
