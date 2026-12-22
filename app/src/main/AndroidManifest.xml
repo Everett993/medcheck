@@ -14,6 +14,14 @@
     <!-- 应用内自动更新：下载新版本 APK 后弹系统安装 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Android 11+ 包可见性：不声明这条，TextToSpeech 找不到系统语音引擎，
+         语音播报/试听会直接「初始化失败」 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="true"
@@ -72,6 +80,11 @@
             android:name=".widget.MedWidgetService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- 小组件分钟级自刷新（不导出，仅应用自己的闹钟投递） -->
+        <receiver
+            android:name=".widget.WidgetUpdaterReceiver"
+            android:exported="false" />
 
         <!-- 小组件「拍照打卡」透明中转页：点卡片直接调相机，拍完自动记录退出 -->
         <activity

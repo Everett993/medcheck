@@ -8,6 +8,7 @@ import com.medcheck.app.R
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
+import java.time.Clock
 
 /**
  * 小组件列表的数据源：把今天所有时段渲染成可滚动的行。
@@ -26,13 +27,15 @@ internal data class MedRow(
     val med: String,
     val time: String,
     val status: String,
-    val state: RowState
+    val state: RowState,
+    /** 已完成行的绿色档位（0 最浅 … 4 最深），与 App 首页同一套渐变；非完成行为 -1 */
+    val doneTone: Int = -1
 )
 
 /** 行视觉状态：完成 / 进行中 / 超时 / 待服 */
 internal enum class RowState { DONE, DUE, OVERDUE, WAIT }
 
-internal fun buildRow(state: SlotDayState, medNames: Map<String, String>, index: Int): MedRow {
+internal fun buildRow(state: SlotDayState, medNames: Map<String, String>, index: Int, doneTone: Int = -1): MedRow {
     val rec = state.checkIn
     val medText = rec?.medName
         ?: state.slot.defaultMedId?.let { medNames[it] }
@@ -69,11 +72,33 @@ internal fun buildRow(state: SlotDayState, medNames: Map<String, String>, index:
         med = sub,
         time = time,
         status = status,
-        state = rowState
+        state = rowState,
+        doneTone = if (rowState == RowState.DONE) doneTone else -1
     )
 }
 
-internal fun todayRows(context: Context): Pair<List<MedRow>, Int> {
+/**
+ * 首页药盒抽屉与桌面小组件共用这一套顺序（纯函数，便于单元测试）。
+ *
+ * 顺序：正在进行的时段（最早开始在前）→ 接下来的时段，最早到点的在前 → 其余还没到时间的时段 →
+ * 超时未打卡的时段（最早在前）→ 已打卡的时段（按打卡先后，越晚越深，压在折叠耳上面）。
+ * 每一个启用的时段都有一行，不设上限。
+ */
+internal fun orderTodayStates(states: List<SlotDayState>): List<SlotDayState> {
+    val undone = states.filter { !it.isDone }.sortedBy { it.slot.startMin }
+    val done = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }
+    val due = undone.filter { it.isDue }
+    val upcoming = undone.filter { it.isUpcoming }
+    val overdue = undone.filter { it.isOverdue }
+    return due + upcoming + overdue + done
+}
+
+/**
+ * 小组件的行列表：今天所有启用的时段各一行，顺序与首页一致；每行带一个状态，
+ * 已完成时段按打卡先后映射到首页同一套 5 档绿色（同 doneToneOf）。
+ */
+internal fun todayRows(context: Context, clock: Clock = Clock.systemDefaultZone()):
+    Pair<List<MedRow>, Int> {
     val data = try {
         MedRepository.load(context)
     } catch (e: Exception) {
@@ -81,11 +106,19 @@ internal fun todayRows(context: Context): Pair<List<MedRow>, Int> {
     }
     val medNames = data.medicines.associate { it.id to it.name }
     val states = try {
-        TimeLogic.todayStates(data)
+        TimeLogic.todayStates(data, clock)
     } catch (e: Exception) {
         emptyList()
     }
-    return states.mapIndexed { i, s -> buildRow(s, medNames, i) } to states.count { it.isDone }
+    val doneOrder = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }
+    val toneOf: Map<String, Int> = doneOrder.mapIndexed { rank, s ->
+        val total = doneOrder.size
+        val tone: Int = if (total <= 1) 4 else kotlin.math.round(rank.toFloat() * 4f / (total - 1)).toInt()
+
+        s.slot.id to tone
+    }.toMap()
+    val rows = orderTodayStates(states).mapIndexed { i, s -> buildRow(s, medNames, i, toneOf[s.slot.id] ?: -1) }
+    return rows to states.count { it.isDone }
 }
 
 /** 逐行渲染；桌面滚动到哪行就渲染哪行，时段再多也装得下。 */
@@ -118,39 +151,33 @@ class MedRowFactory(private val context: Context) : RemoteViewsService.RemoteVie
         views.setTextViewText(R.id.w_row_time, row.time)
         views.setTextViewText(R.id.w_row_status, row.status)
 
-        // 彩色标签耳：按行号循环 杏黄/珊瑚/薄荷/淡紫；已完成统一深松绿
-        val earRes = when {
-            row.state == RowState.DONE -> R.drawable.widget_ear_pine
-            else -> {
-                val idx = position % 4
-                when (idx) {
-                    0 -> R.drawable.widget_ear_apricot
-                    1 -> R.drawable.widget_ear_coral
-                    2 -> R.drawable.widget_ear_mint
-                    else -> R.drawable.widget_ear_lilac
-                }
-            }
+        // 已完成：与 App 首页完全一致的绿色渐变（DoneTones 同 5 档），行底色和标签耳都用这一档
+        val doneTone = if (row.state == RowState.DONE) WidgetTones.of(row.doneTone) else null
+        val rowBg = doneTone?.bg ?: when (row.state) {
+            RowState.DUE -> 0xFFFFD9A8.toInt()      // 进行中：杏黄
+            RowState.OVERDUE -> 0xFFFFD3CB.toInt()  // 超时：浅珊瑚
+            else -> 0xFFFFFDF8.toInt()              // 待服：暖纸白
         }
-        views.setInt(R.id.w_row_title, "setBackgroundResource", earRes)
+        views.setInt(R.id.w_row_box, "setBackgroundResource", 0)
+        views.setInt(R.id.w_row_box, "setBackgroundColor", rowBg)
 
-        // 行背景：完成=深松绿实底；进行中=杏黄；超时=浅珊瑚；待服=暖纸白
-        val bgRes = when (row.state) {
-            RowState.DONE -> R.drawable.widget_row_bg_done
-            RowState.DUE -> R.drawable.widget_row_bg_now
-            RowState.OVERDUE -> R.drawable.widget_row_bg_overdue
-            RowState.WAIT -> R.drawable.widget_row_bg
+        // 标签耳：已完成也用同一档绿色（略作区分：耳上不再用四色循环）
+        val earColor = doneTone?.bg ?: when (row.state) {
+            RowState.DUE -> 0xFFFFD9A8.toInt()
+            RowState.OVERDUE -> 0xFFFFD3CB.toInt()
+            else -> 0xFFFFF2E2.toInt()
         }
-        views.setInt(R.id.w_row_box, "setBackgroundResource", bgRes)
+        views.setInt(R.id.w_row_title, "setBackgroundResource", 0)
+        views.setInt(R.id.w_row_title, "setBackgroundColor", earColor)
 
-        // 文字颜色随状态变化（保证对比度）
-        val titleColor = if (row.state == RowState.DONE) 0xFFF3FBF7.toInt() else 0xFF2A2018.toInt()
-        val subColor = if (row.state == RowState.DONE) 0xFFF3FBF7.toInt() else 0xFF2A2018.toInt()
-        val timeColor = if (row.state == RowState.DONE) 0xFFD5EDE3.toInt() else 0xFF6B5B4E.toInt()
-        val statusColor = when (row.state) {
-            RowState.DONE -> 0xFFF3FBF7.toInt()
+        // 文字颜色：浅绿底配深字、深绿底配浅字（和 App 里同样的规则）
+        val titleColor = doneTone?.fg ?: 0xFF2A2018.toInt()
+        val subColor = doneTone?.fg ?: 0xFF2A2018.toInt()
+        val timeColor = doneTone?.sub ?: 0xFF6B5B4E.toInt()
+        val statusColor = doneTone?.fg ?: when (row.state) {
             RowState.DUE -> 0xFF9A3412.toInt()
             RowState.OVERDUE -> 0xFF7A1F12.toInt()
-            RowState.WAIT -> 0xFF8A7868.toInt()
+            else -> 0xFF8A7868.toInt()
         }
         views.setTextColor(R.id.w_row_title, titleColor)
         views.setTextColor(R.id.w_row_sub, subColor)
@@ -163,5 +190,27 @@ class MedRowFactory(private val context: Context) : RemoteViewsService.RemoteVie
         }
         views.setOnClickFillInIntent(R.id.w_row_box, intent)
         return views
+    }
+}
+
+/**
+ * 小部件用的绿色渐变档位，数值与 App 内 PaperColors.DoneTones 完全一致
+ * （小部件跑在桌面进程，拿不到 Compose 的 Color，这里用 ARGB 整数镜像一份）。
+ */
+internal object WidgetTones {
+    /** index 0 最浅 … 4 最深；返回 (行底色, 主文字色, 次文字色) */
+    private val TONES = listOf(
+        Triple(0xFFD6EEE4.toInt(), 0xFF123F36.toInt(), 0xFF2A5C52.toInt()),
+        Triple(0xFFA8DCC8.toInt(), 0xFF0E3F35.toInt(), 0xFF1F5A4D.toInt()),
+        Triple(0xFF6DC2A6.toInt(), 0xFF0B322B.toInt(), 0xFF0E4239.toInt()),
+        Triple(0xFF2F9C80.toInt(), 0xFFFFFBF3.toInt(), 0xFFD5EDE3.toInt()),
+        Triple(0xFF0F5B4F.toInt(), 0xFFF3FBF7.toInt(), 0xFFD5EDE3.toInt())
+    )
+
+    data class Tone(val bg: Int, val fg: Int, val sub: Int)
+
+    fun of(index: Int): Tone {
+        val t = TONES[index.coerceIn(0, TONES.lastIndex)]
+        return Tone(t.first, t.second, t.third)
     }
 }

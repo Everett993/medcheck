@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -63,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +90,7 @@ import com.medcheck.app.data.Medicine
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
+import com.medcheck.app.ui.DoneTone
 import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.EvidenceStore
 import com.medcheck.app.reminder.NotificationHelper
@@ -96,16 +101,16 @@ import com.medcheck.app.update.SelfUpdater
 import com.medcheck.app.widget.MedWidgetReceiver
 import com.medcheck.app.widget.WidgetUpdater
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.time.LocalTime
 import kotlin.math.roundToInt
 
-/** 药盒抽屉：当前时段应该展示在首屏最前（进行中 > 已超时 > 下一个未到 > 最后一个已完成） */
+/** 药盒抽屉：首页主角与小组件同一套顺序——进行中 > 下一个要到点的 > 超时未打卡 > 已完成（最后一个） */
 private fun focusState(states: List<SlotDayState>): SlotDayState? {
     val ordered = states.sortedBy { it.slot.startMin }
     return ordered.firstOrNull { it.isDue }
+        ?: ordered.firstOrNull { it.isUpcoming }
         ?: ordered.firstOrNull { it.isOverdue }
-        ?: ordered.firstOrNull { !it.isDone }
         ?: ordered.lastOrNull()
 }
 
@@ -124,6 +129,19 @@ private fun fmtElapsed(elapsedMillis: Long): String {
     val h = totalMin / 60
     val m = totalMin % 60
     return if (h > 0) "${h}时${m}分" else "${m}分钟"
+}
+
+/**
+ * 已完成卡片的绿色档位：按当天所有已完成时段的打卡时间排序，
+ * 越早打卡越浅、最近打卡最深（总数 ≤1 时直接用最深一档）。
+ */
+private fun doneToneOf(states: List<SlotDayState>, st: SlotDayState): DoneTone {
+    val order = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }.map { it.slot.id }
+    val total = order.size
+    val rank = order.indexOf(st.slot.id).coerceAtLeast(0)
+    val idx = if (total <= 1) PaperColors.DoneTones.lastIndex
+    else (rank.toFloat() * PaperColors.DoneTones.lastIndex / (total - 1)).roundToInt()
+    return PaperColors.DoneTones[idx]
 }
 
 /** 返回当前时段的状态短标签与颜色 */
@@ -286,8 +304,8 @@ fun HomeScreen() {
 @Composable
 private fun TodayTab(data: AppData, nowMillis: Long) {
     val context = LocalContext.current
-    // 依赖 nowMillis 使其每分钟重新计算
-    val states = remember(data, nowMillis / 60_000) { TimeLogic.todayStates(data) }
+    // 依赖 nowMillis 使其每分钟重新计算；按开始时间升序，卡片与计数的先后都以此为准
+    val states = remember(data, nowMillis / 60_000) { TimeLogic.todayStates(data).sortedBy { it.slot.startMin } }
     val focus = remember(states) { focusState(states) }
     val date = TimeLogic.today()
     val weekNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -310,7 +328,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                 )
                 if (states.isNotEmpty()) {
                     Text(
-                        "今天第 ${states.indexOfFirst { it.isDone }.let { if (it < 0) 0 else it + 1 } } / ${states.size} 顿",
+                        "今天第 ${states.indexOf(focus).coerceAtLeast(0) + 1} / ${states.size} 顿",
                         fontSize = 12.sp,
                         color = PaperColors.Sub
                     )
@@ -338,16 +356,6 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
             val med = focus.slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
             val startEpoch = TimeLogic.startOf(date, focus.slot)
 
-            // 当天已完成卡片的打卡时间顺序（最早 → 最近）；最近打卡的颜色最深。
-            val doneOrder = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }.map { it.slot.id }
-            fun doneToneOf(st: SlotDayState): com.medcheck.app.ui.DoneTone {
-                val total = doneOrder.size
-                val rank = doneOrder.indexOf(st.slot.id).coerceAtLeast(0)
-                val idx = if (total <= 1) PaperColors.DoneTones.lastIndex
-                else (rank.toFloat() * PaperColors.DoneTones.lastIndex / (total - 1)).roundToInt()
-                return PaperColors.DoneTones[idx]
-            }
-            val focusTone = if (focus.isDone) doneToneOf(focus) else null
 
             // —— 首屏主角：当前时段状态 + 极端尺度时间 ——
             item {
@@ -380,7 +388,7 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 78.sp,
                         lineHeight = 78.sp,
-                        fontWeight = FontWeight.Thin,
+                        fontWeight = FontWeight.Light,
                         letterSpacing = (-2).sp,
                         color = PaperColors.Ink
                     )
@@ -405,200 +413,54 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                 Spacer(Modifier.height(16.dp))
             }
 
-            // —— 药盒抽屉：彩色标签耳与最前浮卡叠成一组，后一张压住前一张 24dp ——
-            // 用 Column + 负间距让每一层真实重叠：下一张的圆角下面露出的是上一张的底色，不再露出背景纸色缝隙。
+            // —— 药盒抽屉（不限个数）——
+            // 排序：展开的是现在该打卡（进行中）的时段；没有进行中的就展开下一个最近要到点的待服时段，
+            // 全天都过点还没打就展开最早超时的那一顿。点任意一张收起耳可以临时把它换到展开位（再点一次还原）。
+            // 已打卡的按打卡先后从早到晚叠在最上面（最早最浅、最近最深）；其余未打卡的按开始时间
+            // 叠在展开卡下方，未到时间的显示彩色耳。每个时段都是一张真实卡片，多了就在页内上下滑。
             item {
-                val others = states.filter { it.slot.id != focus.slot.id }.sortedBy { it.slot.startMin }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy((-24).dp)
-                ) {
-                    // 后面露出的标签耳：最多 3 张
-                    others.take(3).reversed().forEachIndexed { idx, st ->
-                        val tone = if (st.isDone) doneToneOf(st) else null
-                        val earBg = tone?.bg ?: PaperColors.Ears[idx % PaperColors.Ears.size]
-                        val earFg = tone?.fg ?: PaperColors.Ink
-                        val earSub = tone?.sub ?: PaperColors.Ink.copy(alpha = 0.86f)
-                        val ear = remember(st.slot.id, st.isDone) { st }
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                                .background(earBg)
-                                .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
-                        ) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(ear.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = earFg, modifier = Modifier.weight(1f))
-                                if (ear.isDone) {
-                                    Icon(AppIcons.Check, null, tint = earSub, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("已服 ${TimeLogic.fmtTime(ear.checkIn?.doneAt ?: 0L)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = earSub)
-                                } else {
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(earFg.copy(alpha = 0.55f)))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("${TimeLogic.fmtMin(ear.slot.startMin)} 待服", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = earSub)
-                                }
-                            }
-                        }
-                    }
-                    // —— 最前展开卡：白暖纸浮卡 ——
-                val frontMed = med
-                val rec = focus.checkIn
-                val isInjection = frontMed?.kind == MedKind.INJECTION
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x24945C1C), spotColor = Color(0x24945C1C))
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(PaperColors.Card)
-                        .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)
-                ) {
-                    Column {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(focus.slot.name, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
-                            Box(
-                                Modifier.clip(RoundedCornerShape(50)).background(info.bg).padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(info.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = info.fg)
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(if (isInjection) PaperColors.PineSoft else PaperColors.OrangeSoft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    if (isInjection) AppIcons.Drop else AppIcons.Pill,
-                                    contentDescription = if (isInjection) "注射" else "药片",
-                                    tint = if (isInjection) PaperColors.Pine else PaperColors.Orange,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    when {
-                                        rec != null -> rec.medName.ifBlank { focus.slot.name }
-                                        frontMed != null -> frontMed.name
-                                        else -> focus.slot.name
-                                    },
-                                    fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink
-                                )
-                                Text(
-                                    when {
-                                        rec != null -> "已服 " + TimeLogic.fmtTime(rec.doneAt) + " · " + rec.medDose.ifBlank { "1 次" } + evidenceLabel(rec.evidenceKind)
-                                        frontMed != null -> frontMed.dose.ifBlank { "按医嘱服用" } + (if (frontMed.note.isNotBlank()) " · ${frontMed.note}" else "")
-                                        else -> "到点再选药 · 请在「药品」页绑定"
-                                    },
-                                    fontSize = 13.sp, color = PaperColors.Sub
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AppIcons.History, null, tint = PaperColors.Sub, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                "服药时间 ${TimeLogic.fmtMin(focus.slot.startMin)} – ${TimeLogic.fmtMin(focus.slot.endMin)}",
-                                fontSize = 13.sp, color = PaperColors.Sub
-                            )
-                        }
-                        Spacer(Modifier.height(16.dp))
-
-                        if (!focus.isDone) {
-                            val needEvidence = data.strongBinding || focus.isOverdue
-                            var showDialog by remember(focus.slot.id, focus.isOverdue) { mutableStateOf(false) }
-                            val overdueLate = focus.isOverdue
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (overdueLate) Color(0xFFB3261E) else PaperColors.Orange)
-                                    .clickable {
-                                        if (needEvidence) {
-                                            showDialog = true
-                                        } else {
-                                            val record = MedRepository.checkIn(context, focus.date, focus.slot, med)
-                                            afterChange(context)
-                                            NotificationHelper.showDoneReceipt(context, record)
-                                            android.widget.Toast.makeText(context, "已记录 · ${focus.slot.name}", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        if (overdueLate) "超时补打卡 · 需拍照或语音" else if (needEvidence) "现在打卡 · 需拍照或语音" else "现在打卡",
-                                        fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = 1.sp
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Box(
-                                        Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(AppIcons.ArrowRight, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(11.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                Icon(AppIcons.Camera, null, tint = PaperColors.Sub, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (data.strongBinding) "强绑定已开启 · 打卡需拍照或语音确认"
-                                    else if (overdueLate) "超时补打卡 · 请拍照或语音留个凭证"
-                                    else "轻点即可打卡 · 可随时拍照/语音留凭证",
-                                    fontSize = 12.sp, color = PaperColors.Sub
-                                )
-                            }
-                            if (showDialog) {
-                                CheckInConfirmDialog(
-                                    slotName = focus.slot.name,
-                                    retainDays = data.evidenceDays,
-                                    requireEvidence = needEvidence,
-                                    late = focus.isOverdue,
-                                    onDone = { kind, file, note ->
-                                        showDialog = false
-                                        val record = MedRepository.checkIn(
-                                            context, focus.date, focus.slot, med,
-                                            note = note,
-                                            evidenceKind = kind.name, evidenceFile = file
-                                        )
-                                        afterChange(context)
-                                        NotificationHelper.showDoneReceipt(context, record)
-                                        val how = when (kind) {
-                                            EvidenceKind.PHOTO -> "拍照确认"
-                                            EvidenceKind.VOICE -> "语音确认"
-                                            else -> ""
-                                        }
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "已记录" + (if (record.late) "（补打卡）" else "") + (if (how.isNotEmpty()) " · $how" else ""),
-                                            android.widget.Toast.LENGTH_LONG
-                                        ).show()
-                                    },
-                                    onDismiss = { showDialog = false }
-                                )
-                            }
-                        } else {
-                            // 已完成：按打卡时间分阶的松绿色实底 + 对勾 + 记录时间（最近打卡最深）
-                            val tone = focusTone ?: PaperColors.DoneTones.last()
-                            Row(
-                                Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(50)).background(tone.bg),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(AppIcons.Check, null, tint = tone.fg, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "已打卡 · ${TimeLogic.fmtTime(rec?.doneAt ?: 0L)}" + (if (rec?.late == true) "（补打卡）" else ""),
-                                    fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = tone.fg, letterSpacing = 1.sp
-                                )
-                            }
-                        }
-                    }
+                val doneList = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }
+                val undone = states.filter { !it.isDone } // states 已按开始时间升序
+                var picked by remember(data.slots.map { it.id }) { mutableStateOf<String?>(null) }
+                // 展开位与小组件第一条一致：进行中 > 下一个要到点的待服 > 最早超时
+                val defaultFront = undone.firstOrNull { it.isDue }
+                    ?: undone.firstOrNull { it.isUpcoming }
+                    ?: undone.firstOrNull()
+                val front = undone.firstOrNull { it.slot.id == picked } ?: defaultFront
+                val later = undone.filter { it !== front }
+                fun pickEar(st: SlotDayState) {
+                    picked = if (picked == st.slot.id) null else st.slot.id
                 }
+                val doneGroups = groupEars(doneList, states) { st -> earToneOf(st, states) }
+                // 下面这些先画，等于垫在最底层：最下面、最远的待服耳朵；最后画 front，压在它们上面
+                val laterGroups = groupEars(later.reversed(), states) { st -> earToneOf(st, states) }
+                Box(Modifier.fillMaxWidth()) {
+                    Column {
+                        doneGroups.forEachIndexed { gi, g ->
+                            EarStack(g, ::pickEar)
+                            if (gi != doneGroups.lastIndex) Spacer(Modifier.height(24.dp))
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth().offset(y = if (doneGroups.isNotEmpty()) (-24).dp else 0.dp),
+                            verticalArrangement = Arrangement.spacedBy((-24).dp)
+                        ) {
+                            laterGroups.forEach { EarStack(it, ::pickEar) }
+                            val gap = if (laterGroups.isNotEmpty()) 24 else 0
+                            Box(Modifier.padding(top = gap.dp)) {
+                                if (front != null) {
+                                    ExpandedCard(
+                                        state = front,
+                                        data = data,
+                                        nowMillis = nowMillis,
+                                        index = states.indexOf(front) + 1,
+                                        total = states.size
+                                    )
+                                } else if (doneList.isEmpty()) {
+                                    CompletedAllCard(states.size)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -615,6 +477,277 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                     fontSize = 17.sp,
                     color = PaperColors.Hand,
                     modifier = Modifier.padding(start = 6.dp, top = 2.dp).offset(y = (-12).dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 收起状态的标签耳：一行显示时段名 + 右侧状态（已服时间 / 待服时间）。
+ * 后面叠在展开卡下方，圆角只做上两角，压住下面那张卡。
+ */
+/** 折叠耳的配色：已完成走绿色渐变（最早浅、最近深），进行中杏黄，超时珊瑚，待服按位置轮换四色。 */
+private fun earToneOf(st: SlotDayState, states: List<SlotDayState>): DoneTone = when {
+    st.isDone -> doneToneOf(states, st)
+    st.isDue -> DoneTone(Color(0xFFFFD9A8), PaperColors.Ink, PaperColors.WarmText)
+    st.isOverdue -> DoneTone(Color(0xFFFFD3CB), PaperColors.OverdueText, PaperColors.OverdueText)
+    else -> DoneTone(PaperColors.Ears[states.indexOf(st) % PaperColors.Ears.size], PaperColors.Ink, PaperColors.Ink.copy(alpha = 0.86f))
+}
+
+/** 折叠耳右侧的状态短句 */
+private fun earSubOf(st: SlotDayState): String = when {
+    st.isDone -> "已服 ${TimeLogic.fmtTime(st.checkIn?.doneAt ?: 0L)}"
+    st.isOverdue -> "超时未打卡"
+    else -> "${TimeLogic.fmtMin(st.slot.startMin)} 待服"
+}
+
+/** 把相邻的同色折叠耳归成一组（组内负间距叠放，组间 24dp）。 */
+private fun groupEars(list: List<SlotDayState>, all: List<SlotDayState>, toneOf: (SlotDayState) -> DoneTone): List<EarGroup> {
+    val out = mutableListOf<EarGroup>()
+    val cur = mutableListOf<SlotDayState>()
+    var key: String? = null
+    for (st in list) {
+        val stub = toneOf(st)
+        val k = "${stub.bg.value}-${stub.fg.value}-${st.isDone}-${st.isDue}-${st.isOverdue}"
+        if (key != null && k != key) { out += EarGroup(toneOf(cur.first()), cur.toList()); cur.clear() }
+        cur += st; key = k
+    }
+    if (cur.isNotEmpty()) out += EarGroup(toneOf(cur.first()), cur.toList())
+    return out
+}
+
+/** 一组同色叠放的收起耳：组内每张耳下一层上移 24dp，与组间 24dp 间距配合，不露纸色缝隙。 */
+@Composable
+private fun EarStack(group: EarGroup, onPick: (SlotDayState) -> Unit) {
+    group.items.forEachIndexed { i, st ->
+        val top = i == 0
+        Box(
+            Modifier.fillMaxWidth()
+                .offset(y = if (top) 0.dp else (-24).dp)
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .background(group.tone.bg)
+                .clickable { onPick(st) }
+                .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(st.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = group.tone.fg, modifier = Modifier.weight(1f))
+                if (st.isDone) {
+                    Icon(AppIcons.Check, null, tint = group.tone.sub, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                } else {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(group.tone.sub.copy(alpha = 0.6f)))
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(earSubOf(st), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = group.tone.sub)
+            }
+        }
+    }
+}
+
+/** 同色相邻的折叠耳叠放一组，组间留 24dp。 */
+private data class EarGroup(val tone: DoneTone, val items: List<SlotDayState>)
+
+@Composable
+private fun CollapsedEar(state: SlotDayState, bg: Color, fg: Color, sub: Color, done: Boolean, onClick: () -> Unit = {}) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(state.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg, modifier = Modifier.weight(1f))
+            if (done) {
+                Icon(AppIcons.Check, null, tint = sub, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("已服 ${TimeLogic.fmtTime(state.checkIn?.doneAt ?: 0L)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sub)
+            } else {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(fg.copy(alpha = 0.55f)))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (state.isOverdue) "超时未打卡" else "${TimeLogic.fmtMin(state.slot.startMin)} 待服",
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sub
+                )
+            }
+        }
+    }
+}
+
+/** 全部时段都打完卡时的收尾卡。 */
+@Composable
+private fun CompletedAllCard(total: Int) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(PaperColors.Card)
+            .padding(22.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(AppIcons.Check, null, tint = PaperColors.Pine, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("今天 $total 顿都记好了", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Pine)
+        }
+    }
+}
+
+/**
+ * 展开卡：当前正在打卡 / 下一个要打卡的时段。
+ * 时段数量不限，卡片按「已打卡折叠 → 当前展开 → 未到时间折叠」的顺序在页内滚动。
+ */
+@Composable
+private fun ExpandedCard(state: SlotDayState, data: AppData, nowMillis: Long, index: Int, total: Int) {
+    val context = LocalContext.current
+    val info = focusInfo(state)
+    val med = state.slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
+    val isInjection = med?.kind == MedKind.INJECTION
+    val date = TimeLogic.today()
+    val rec = state.checkIn
+    var showDialog by remember(state.slot.id, state.isOverdue) { mutableStateOf(false) }
+    val needEvidence = data.strongBinding || state.isOverdue
+    val overdueLate = state.isOverdue
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x24945C1C), spotColor = Color(0x24945C1C))
+            .clip(RoundedCornerShape(24.dp))
+            .background(PaperColors.Card)
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)
+    ) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(state.slot.name, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
+                Box(Modifier.clip(RoundedCornerShape(50)).background(info.bg).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Text(info.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = info.fg)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(if (isInjection) PaperColors.PineSoft else PaperColors.OrangeSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (isInjection) AppIcons.Drop else AppIcons.Pill,
+                        contentDescription = if (isInjection) "注射" else "药片",
+                        tint = if (isInjection) PaperColors.Pine else PaperColors.Orange,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        when {
+                            rec != null -> rec.medName.ifBlank { state.slot.name }
+                            med != null -> med.name
+                            else -> state.slot.name
+                        },
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink
+                    )
+                    Text(
+                        when {
+                            rec != null -> "已服 " + TimeLogic.fmtTime(rec.doneAt) + " · " + rec.medDose.ifBlank { "1 次" } + evidenceLabel(rec.evidenceKind)
+                            med != null -> med.dose.ifBlank { "按医嘱服用" } + (if (med.note.isNotBlank()) " · ${med.note}" else "")
+                            else -> "到点再选药 · 请在「药品」页绑定"
+                        },
+                        fontSize = 13.sp, color = PaperColors.Sub
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.History, null, tint = PaperColors.Sub, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "服药时间 ${TimeLogic.fmtMin(state.slot.startMin)} – ${TimeLogic.fmtMin(state.slot.endMin)}",
+                    fontSize = 13.sp, color = PaperColors.Sub
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    state.isDue -> "今天第 $index 顿 · 共 $total 顿 · 还剩 ${fmtRemain(TimeLogic.endOf(date, state.slot))}"
+                    state.isOverdue -> "已超过结束时间 ${fmtElapsed(nowMillis - TimeLogic.endOf(date, state.slot))} · 共 $total 顿"
+                    else -> "还有 ${fmtRemain(TimeLogic.startOf(date, state.slot))} 到点 · 今天第 $index 顿 / 共 $total 顿"
+                },
+                fontSize = 12.sp, color = PaperColors.Sub
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (overdueLate) Color(0xFFB3261E) else PaperColors.Orange)
+                    .clickable {
+                        if (needEvidence) {
+                            showDialog = true
+                        } else {
+                            val record = MedRepository.checkIn(context, state.date, state.slot, med)
+                            afterChange(context)
+                            NotificationHelper.showDoneReceipt(context, record)
+                            android.widget.Toast.makeText(context, "已记录 · ${state.slot.name}", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (overdueLate) "超时补打卡 · 需拍照或语音" else if (needEvidence) "现在打卡 · 需拍照或语音" else "现在打卡",
+                        fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = 1.sp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(AppIcons.ArrowRight, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(11.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.Camera, null, tint = PaperColors.Sub, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (data.strongBinding) "强绑定已开启 · 打卡需拍照或语音确认"
+                    else if (overdueLate) "超时补打卡 · 请拍照或语音留个凭证"
+                    else "轻点即可打卡 · 可随时拍照/语音留凭证",
+                    fontSize = 12.sp, color = PaperColors.Sub
+                )
+            }
+            if (showDialog) {
+                CheckInConfirmDialog(
+                    slotName = state.slot.name,
+                    retainDays = data.evidenceDays,
+                    requireEvidence = needEvidence,
+                    late = state.isOverdue,
+                    onDone = { kind, file, note ->
+                        showDialog = false
+                        val record = MedRepository.checkIn(
+                            context, state.date, state.slot, med,
+                            note = note,
+                            evidenceKind = kind.name, evidenceFile = file
+                        )
+                        afterChange(context)
+                        NotificationHelper.showDoneReceipt(context, record)
+                        val how = when (kind) {
+                            EvidenceKind.PHOTO -> "拍照确认"
+                            EvidenceKind.VOICE -> "语音确认"
+                            else -> ""
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            "已记录" + (if (record.late) "（补打卡）" else "") + (if (how.isNotEmpty()) " · $how" else ""),
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    onDismiss = { showDialog = false }
                 )
             }
         }
@@ -740,7 +873,6 @@ private fun SlotEditDialog(
 private fun MedicinesTab(data: AppData) {
     val context = LocalContext.current
     var showAdd by remember { mutableStateOf(false) }
-    var pendingNewMedName by remember { mutableStateOf<String?>(null) }
     var pendingDeleteName by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<MedicineEditRequest?>(null) }
     var editingSlot by remember { mutableStateOf<DoseSlot?>(null) }
@@ -875,28 +1007,15 @@ private fun MedicinesTab(data: AppData) {
         }
     }
 
+    // 一步添加：点「添加药品」直接弹出表单（名称 / 药片或注射 / 剂量 / 备注），保存即完成
     if (showAdd) {
-        NameCheckDialog(
-            medicines = data.medicines,
-            onDismiss = { showAdd = false },
-            onUseExisting = { med ->
-                showAdd = false
-                android.widget.Toast.makeText(context, "已有「${med.name}」，直接选用了", android.widget.Toast.LENGTH_SHORT).show()
-            },
-            onCustom = { name ->
-                showAdd = false
-                pendingNewMedName = name
-            }
-        )
-    }
-    pendingNewMedName?.let { preset ->
         MedicineDialog(
             initial = null,
-            presetName = preset,
-            onDismiss = { pendingNewMedName = null },
+            existing = data.medicines,
+            onDismiss = { showAdd = false },
             onConfirm = { name, kind, dose, note ->
                 MedRepository.addMedicine(context, name, kind, dose, note)
-                pendingNewMedName = null
+                showAdd = false
                 WidgetUpdater.updateAll(context)
                 android.widget.Toast.makeText(context, "已保存「$name」", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -960,60 +1079,19 @@ private data class MedicineEditRequest(val med: com.medcheck.app.data.Medicine)
 
 /** 添加药品前先查重：输入名字后列出已有近似药品供直接选用，没有匹配才进自定义表单。 */
 @Composable
-private fun NameCheckDialog(
-    medicines: List<Medicine>,
-    onDismiss: () -> Unit,
-    onUseExisting: (Medicine) -> Unit,
-    onCustom: (String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    val matches = if (name.isBlank()) emptyList() else medicines.filter { it.name.contains(name.trim()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PaperColors.Card,
-        titleContentColor = PaperColors.Ink,
-        textContentColor = PaperColors.Sub,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text("添加药品", fontWeight = FontWeight.ExtraBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("药品名称（如：二甲双胍）") },
-                    singleLine = true
-                )
-                if (matches.isNotEmpty()) {
-                    Text("已有以下药品，可以直接选用：", style = MaterialTheme.typography.bodySmall, color = PaperColors.Orange)
-                    matches.take(3).forEach { med ->
-                        OutlinedButton(
-                            onClick = { onUseExisting(med) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp)
-                        ) { Text(med.name + if (med.dose.isNotBlank()) " · ${med.dose}" else "", color = PaperColors.Ink) }
-                    }
-                }
-                TextButton(onClick = { if (name.isNotBlank()) onCustom(name.trim()) }) {
-                    Text(if (matches.isEmpty()) "没有匹配，自定义添加「${name.trim()}」" else "仍要自定义添加", color = PaperColors.Orange)
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = PaperColors.Sub) } }
-    )
-}
-
-@Composable
 private fun MedicineDialog(
     initial: com.medcheck.app.data.Medicine?,
-    presetName: String? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String, MedKind, String, String) -> Unit
+    onConfirm: (String, MedKind, String, String) -> Unit,
+    existing: List<Medicine> = emptyList()
 ) {
-    var name by remember { mutableStateOf(initial?.name ?: presetName ?: "") }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
     var kind by remember { mutableStateOf(initial?.kind ?: MedKind.PILL) }
     var dose by remember { mutableStateOf(initial?.dose ?: "") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
+
+    // 输入名字时提示是否已存在（只在添加时提醒，不阻断保存）
+    val dup = existing.firstOrNull { it.name.trim() == name.trim() && it.id != initial?.id }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1028,8 +1106,15 @@ private fun MedicineDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("名称（如：二甲双胍）") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                if (dup != null) {
+                    Text(
+                        "已有同名药品「${dup.name}」" + (if (dup.dose.isNotBlank()) " · ${dup.dose}" else "") + "，仍可保存为新药品",
+                        fontSize = 12.sp, color = PaperColors.WarmText
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = kind == MedKind.PILL, onClick = { kind = MedKind.PILL }, label = { Text("药片") })
                     FilterChip(selected = kind == MedKind.INJECTION, onClick = { kind = MedKind.INJECTION }, label = { Text("注射") })
@@ -1038,13 +1123,15 @@ private fun MedicineDialog(
                     value = dose,
                     onValueChange = { dose = it },
                     label = { Text("剂量（如：1 片 / 10 单位）") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("备注（可空）") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         },
@@ -1754,29 +1841,16 @@ private fun SwitchSetting(title: String, desc: String, checked: Boolean, onChang
 }
 
 /**
- * 更直观的时间选择：不用系统时钟表盘，而是
- * 1) 先点一个常用时刻快捷按钮（老人最常用的整点/半点），
- * 2) 需要更精确时再用 +/- 步进按钮，每下 15 分钟（长按连续步进由系统按键重复处理不了，这里提供 5 分钟微调按钮）。
- * 全程大按钮大字，一键可见可点，避免旋转表盘误触。
+ * 时间选择：iOS 风格上下滚动的滚轮（24 小时制）。
+ * 小时 0–23、分钟 00/10/20/30/40/50（十分钟一档），滚动停在哪就选哪个，不用记常用时间。
  */
 @Composable
 private fun TimeButton(label: String, minOfDay: Int, modifier: Modifier = Modifier, onPicked: (Int) -> Unit) {
-    val context = LocalContext.current
     var showSheet by remember { mutableStateOf(false) }
     OutlinedButton(modifier = modifier, onClick = { showSheet = true }, shape = RoundedCornerShape(14.dp)) {
         Text("${label} " + TimeLogic.fmtMin(minOfDay), color = PaperColors.Ink)
     }
     if (showSheet) {
-        val h0 = minOfDay / 60
-        val m0 = minOfDay % 60
-        // 快捷时刻：早中晚各几档 + 当前值
-        val quick = linkedMapOf(
-            6 * 60 to "6:00", 6 * 60 + 30 to "6:30", 7 * 60 to "7:00", 7 * 60 + 30 to "7:30",
-            8 * 60 to "8:00", 9 * 60 to "9:00", 11 * 60 to "11:00", 11 * 60 + 30 to "11:30",
-            12 * 60 to "12:00", 12 * 60 + 30 to "12:30", 17 * 60 to "17:00", 17 * 60 + 30 to "17:30",
-            18 * 60 to "18:00", 18 * 60 + 30 to "18:30", 19 * 60 to "19:00", 20 * 60 to "20:00",
-            21 * 60 to "21:00", 21 * 60 + 30 to "21:30", 22 * 60 to "22:00"
-        )
         AlertDialog(
             onDismissRequest = { showSheet = false },
             containerColor = PaperColors.Card,
@@ -1785,69 +1859,115 @@ private fun TimeButton(label: String, minOfDay: Int, modifier: Modifier = Modifi
             shape = RoundedCornerShape(24.dp),
             title = { Text("选${label}时间", fontWeight = FontWeight.ExtraBold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("常用时间，点一下就选好：", fontSize = 13.sp, color = PaperColors.Sub)
-                    // 快捷时刻两行流式排列
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        quick.keys.chunked(5).forEach { rowMin ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rowMin.forEach { m ->
-                                    val selected = minOfDay == m
-                                    OutlinedButton(
-                                        onClick = { onPicked(m); showSheet = false },
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = if (selected) PaperColors.Apricot else PaperColors.Card,
-                                            contentColor = PaperColors.Ink
-                                        )
-                                    ) { Text(TimeLogic.fmtMin(m), fontSize = 14.sp, fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold) }
-                                }
-                            }
-                        }
-                    }
-                    Text("要更精确？用下面的 +/− 调：", fontSize = 13.sp, color = PaperColors.Sub, modifier = Modifier.padding(top = 4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { onPicked(((minOfDay - 5 + 1440) % 1440)) },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
-                        ) { Text("− 5分", fontWeight = FontWeight.Bold) }
-                        Text(TimeLogic.fmtMin(minOfDay), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Button(
-                            onClick = { onPicked(((minOfDay + 5) % 1440)) },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
-                        ) { Text("+ 5分", fontWeight = FontWeight.Bold) }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { onPicked(((minOfDay - 15 + 1440) % 1440)) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
-                        ) { Text("− 15分", fontWeight = FontWeight.Bold) }
-                        Button(
-                            onClick = { onPicked(((minOfDay + 15) % 1440)) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
-                        ) { Text("+ 15分", fontWeight = FontWeight.Bold) }
-                    }
-                    Text("选好后自动生效，不用再点保存。", fontSize = 12.sp, color = PaperColors.Sub)
-                }
+                TimeWheelPicker(
+                    initialMin = minOfDay,
+                    onChanged = { onPicked(it) }
+                )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val picked = h0 * 60 + m0
-                    onPicked(picked)
-                    showSheet = false
-                }) { Text("就用 ${TimeLogic.fmtMin(minOfDay)}", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { showSheet = false }) {
+                    Text("完成", color = PaperColors.Orange, fontWeight = FontWeight.Bold)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { showSheet = false }) { Text("取消", color = PaperColors.Sub) }
             }
         )
+    }
+}
+
+/** 上下滚动的双列时间滚轮：左边小时（00–23），右边分钟（00/10/…/50）。 */
+@Composable
+private fun TimeWheelPicker(initialMin: Int, onChanged: (Int) -> Unit) {
+    val hours = remember { (0..23).toList() }
+    val minutes = remember { listOf(0, 10, 20, 30, 40, 50) }
+    // 分钟取最近的十分钟档
+    val initMinuteIdx = remember(initialMin) {
+        val m = initialMin % 60
+        minutes.indices.minByOrNull { kotlin.math.abs(minutes[it] - m) } ?: 0
+    }
+    val hourState = rememberLazyListState(initialFirstVisibleItemIndex = initialMin / 60)
+    val minuteState = rememberLazyListState(initialFirstVisibleItemIndex = initMinuteIdx)
+    var hour by remember { mutableStateOf(initialMin / 60) }
+    var minuteIdx by remember { mutableStateOf(initMinuteIdx) }
+
+    // 滚轮停稳后回调（snap 到中间那一行）
+    LaunchedEffect(hourState) {
+        snapshotFlow { hourState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (!scrolling) {
+                    val h = hourState.firstVisibleItemIndex.coerceIn(0, 23)
+                    if (h != hour) { hour = h; onChanged(h * 60 + minutes[minuteIdx]) }
+                }
+            }
+    }
+    LaunchedEffect(minuteState) {
+        snapshotFlow { minuteState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (!scrolling) {
+                    val i = minuteState.firstVisibleItemIndex.coerceIn(0, minutes.lastIndex)
+                    if (i != minuteIdx) { minuteIdx = i; onChanged(hour * 60 + minutes[i]) }
+                }
+            }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().height(212.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        WheelColumn(
+            items = hours.map { "%02d".format(it) },
+            state = hourState,
+            modifier = Modifier.weight(1f)
+        )
+        Text(":", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
+        WheelColumn(
+            items = minutes.map { "%02d".format(it) },
+            state = minuteState,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+/** 单列滚轮：固定行高 44dp，上下留白 2 行，中间高亮选中行。 */
+@Composable
+private fun WheelColumn(items: List<String>, state: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier) {
+    val itemHeight = 44.dp
+    val visibleRows = 5
+    Box(modifier = modifier.height(itemHeight * visibleRows)) {
+        // 选中行的高亮底
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .height(itemHeight)
+                .clip(RoundedCornerShape(12.dp))
+                .background(PaperColors.OrangeSoft)
+        )
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = itemHeight * 2),
+            flingBehavior = rememberSnapFlingBehavior(lazyListState = state)
+        ) {
+            items(items.size) { i ->
+                val selected = state.firstVisibleItemIndex == i
+                Box(
+                    Modifier.fillMaxWidth().height(itemHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        items[i],
+                        fontSize = if (selected) 26.sp else 20.sp,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                        color = if (selected) PaperColors.Ink else PaperColors.Sub.copy(alpha = 0.65f)
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -59,13 +59,19 @@ object TimeLogic {
     fun todayStates(data: AppData, clock: Clock = Clock.systemDefaultZone()): List<SlotDayState> {
         val date = today(clock)
         val ds = dateStr(date)
-        val now = minuteOfDay(clock)
+        return statesOn(data, ds, minuteOfDay(clock))
+    }
+
+    /** 指定日期各时段的状态；nowMin 用于判断该日时段是否进行中/超时 */
+    fun statesOn(data: AppData, date: String, nowMin: Int): List<SlotDayState> {
         return data.slots
             .filter { it.enabled }
             .sortedBy { it.startMin }
             .map { slot ->
-                val rec = data.records.firstOrNull { it.date == ds && it.slotId == slot.id }
-                SlotDayState(date = ds, slot = slot, checkIn = rec, isToday = true, nowMin = now)
+                // 同一时段的记录按时间升序取最早一条（正常每天只有一条）
+                val rec = data.records.filter { it.date == date && it.slotId == slot.id }
+                    .minByOrNull { it.doneAt }
+                SlotDayState(date = date, slot = slot, checkIn = rec, isToday = date == dateStr(today()), nowMin = nowMin)
             }
     }
 

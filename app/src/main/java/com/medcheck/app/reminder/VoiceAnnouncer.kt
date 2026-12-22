@@ -14,8 +14,9 @@ import java.util.Locale
  * 以及自定义播报词（可用 {药} {时段} 占位）。
  *
  * 只维护一个引擎实例：初始化是异步的，未就绪时先把要播的句子挂起，
- * 等 onInit 回调成功后再设置中文音色并播放；初始化失败会通过回调告知界面，
- * 不再重复 new TextToSpeech 造成"点了试听没有声音也没有提示"。
+ * 等 onInit 回调成功后再设置中文音色并播放。
+ * 若默认引擎初始化失败（部分手机默认引擎为空 / Android 11+ 未声明 TTS_SERVICE 查询），
+ * 会自动依次尝试系统里其它已安装的引擎，而不是直接报"初始化失败"。
  */
 object VoiceAnnouncer {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -24,11 +25,14 @@ object VoiceAnnouncer {
     private var initializing = false
     /** 记下当前 TTS 用的音色，切了设置后要重建引擎才生效 */
     private var appliedGender: String = "female"
-    private var initToken = 0
+    /** 当前引擎名；null 表示系统默认引擎 */
+    private var currentEngine: String? = null
+    /** 已经试过、失败过的引擎名，避免死循环重试 */
+    private var failedEngines = mutableSetOf<String>()
     private var pending: Pending? = null
+
     /** 最近一次试听/播报是否成功，以及给界面显示的原因（设置页重进后也能看到上次结果） */
     @Volatile var lastOk: Boolean = false
-        private set
     @Volatile var lastMessage: String = ""
 
     private data class Pending(val text: String, val onResult: ((Boolean, String) -> Unit)?)
@@ -40,38 +44,61 @@ object VoiceAnnouncer {
         runCatching { tts?.shutdown() }
         tts = null
         ready = false
-        initializing = true
         appliedGender = gender
-        val token = ++initToken
-        val app = context.applicationContext
-        val engine = TextToSpeech(app) { status ->
-            // 个别引擎的回调不在主线程，统一切回主线程处理
-            mainHandler.post {
-                if (token != initToken) return@post
-                initializing = false
-                if (status == TextToSpeech.SUCCESS) {
-                    if (applyVoice(tts, gender)) {
-                        ready = true
-                        val p = pending
-                        pending = null
-                        if (p != null) speakNow(tts, p.text, p.onResult)
-                    } else {
-                        val p = pending
-                        pending = null
-                        lastOk = false
-                        lastMessage = "手机的语音引擎不支持中文，请到系统设置里安装中文语音包"
-                        p?.onResult?.invoke(false, lastMessage)
-                    }
-                } else {
-                    val p = pending
-                    pending = null
-                    lastOk = false
-                    lastMessage = "语音播报初始化失败，请检查系统的「文字转语音」引擎是否已启用"
-                    p?.onResult?.invoke(false, lastMessage)
-                }
-            }
+        failedEngines = mutableSetOf()
+        createEngine(context.applicationContext, gender, null)
+    }
+
+    /** 用指定引擎（null=系统默认）创建实例。 */
+    private fun createEngine(app: Context, gender: String, engineName: String?) {
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+        initializing = true
+        currentEngine = engineName
+        val created = if (engineName == null) {
+            TextToSpeech(app) { status -> onInit(app, gender, engineName, status) }
+        } else {
+            TextToSpeech(app, { status -> onInit(app, gender, engineName, status) }, engineName)
         }
-        tts = engine
+        tts = created
+    }
+
+    private fun onInit(app: Context, gender: String, engineName: String?, status: Int) {
+        // 个别引擎的回调不在主线程，统一切回主线程
+        mainHandler.post {
+            if (engineName != currentEngine) return@post // 已经换过引擎，丢弃旧回调
+            initializing = false
+            if (status == TextToSpeech.SUCCESS && applyVoice(tts, gender)) {
+                ready = true
+                val p = pending
+                pending = null
+                if (p != null) speakNow(tts, p.text, p.onResult)
+                return@post
+            }
+            // 失败：换一个没试过的引擎重试；都没有了才报错
+            val reason = if (status == TextToSpeech.SUCCESS) "中文语音包缺失" else "引擎不可用"
+            val failedName = engineName ?: runCatching { tts?.defaultEngine }.getOrNull()
+            if (!failedName.isNullOrBlank()) failedEngines += failedName
+            // getEngines() 是实例方法：默认引擎实例起不来时，用它列出系统里其它已安装的引擎依次重试
+            val next = runCatching {
+                tts?.getEngines()?.map { info -> info.name }
+                    ?.filterNot { it in failedEngines }
+                    ?.firstOrNull()
+            }.getOrNull()
+            if (next != null) {
+                createEngine(app, gender, next)
+                return@post
+            }
+            val p = pending
+            pending = null
+            lastOk = false
+            lastMessage = if (reason == "中文语音包缺失")
+                "手机的语音引擎不支持中文，请到系统设置里安装中文语音包"
+            else
+                "语音播报初始化失败（$reason），请检查系统的「文字转语音」引擎是否已启用"
+            p?.onResult?.invoke(false, lastMessage)
+        }
     }
 
     /** 按设置选声音：中文 + 指定性别；该引擎没有对应声音时保持默认。返回中文是否可用。 */
@@ -99,7 +126,7 @@ object VoiceAnnouncer {
                     } else {
                         male.firstOrNull() ?: candidates.firstOrNull()
                     }
-                    if (pick != null) t.setVoice(pick)
+                    if (pick != null) runCatching { t.setVoice(pick) }
                 }
             }
             true
@@ -141,7 +168,7 @@ object VoiceAnnouncer {
     }
 
     /**
-     * 播放一句话。[onResult] 在主线程回调：成功开始播放为 (true, "")，
+     * 播放一句话。[onResult] 在主线程回调：成功开始播放为 (true, 提示语)，
      * 失败为 (false, 给用户看的原因)，方便设置页试听给出明确反馈。
      */
     fun speak(context: Context, gender: String, text: String, onResult: ((Boolean, String) -> Unit)? = null) {
