@@ -157,11 +157,9 @@ class MedRowFactory(private val context: Context) : RemoteViewsService.RemoteVie
         views.setTextColor(R.id.w_row_time, timeColor)
         views.setTextColor(R.id.w_row_status, statusColor)
 
-        // 点这一行 → 拍照打卡中转页（直接调相机，拍完自动记录退出）
-        val intent = Intent(context, WidgetPhotoActivity::class.java).apply {
-            action = WidgetPhotoActivity.ACTION_WIDGET_PHOTO
-            putExtra(WidgetPhotoActivity.EXTRA_SLOT_ID, row.slotId)
-            putExtra(WidgetPhotoActivity.EXTRA_DATE, TimeLogic.dateStr(TimeLogic.today()))
+        // 点这一行 → 打开 App 主界面（fill-in Intent 与 MedWidget.kt 里 setPendingIntentTemplate 的模板合并）
+        val intent = Intent(context, com.medcheck.app.MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         views.setOnClickFillInIntent(R.id.w_row_box, intent)
         return views

@@ -338,6 +338,17 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
             val med = focus.slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
             val startEpoch = TimeLogic.startOf(date, focus.slot)
 
+            // 当天已完成卡片的打卡时间顺序（最早 → 最近）；最近打卡的颜色最深。
+            val doneOrder = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }.map { it.slot.id }
+            fun doneToneOf(st: SlotDayState): com.medcheck.app.ui.DoneTone {
+                val total = doneOrder.size
+                val rank = doneOrder.indexOf(st.slot.id).coerceAtLeast(0)
+                val idx = if (total <= 1) PaperColors.DoneTones.lastIndex
+                else (rank.toFloat() * PaperColors.DoneTones.lastIndex / (total - 1)).roundToInt()
+                return PaperColors.DoneTones[idx]
+            }
+            val focusTone = if (focus.isDone) doneToneOf(focus) else null
+
             // —— 首屏主角：当前时段状态 + 极端尺度时间 ——
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,46 +405,49 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                 Spacer(Modifier.height(16.dp))
             }
 
-            // —— 药盒抽屉：彩色标签耳负边距叠卡，最前一张展开 ——
+            // —— 药盒抽屉：彩色标签耳与最前浮卡叠成一组，后一张压住前一张 24dp ——
+            // 用 Column + 负间距让每一层真实重叠：下一张的圆角下面露出的是上一张的底色，不再露出背景纸色缝隙。
             item {
                 val others = states.filter { it.slot.id != focus.slot.id }.sortedBy { it.slot.startMin }
-                // 后面露出的标签耳：最多 3 张
-                others.take(3).reversed().forEachIndexed { idx, st ->
-                    val earBg = if (st.isDone) PaperColors.Pine else PaperColors.Ears[idx % PaperColors.Ears.size]
-                    val earFg = if (st.isDone) PaperColors.PineLight else PaperColors.Ink
-                    val ear = remember(st.slot.id, st.isDone) { st }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .offset(y = if (idx == 0) 0.dp else (-24).dp)
-                            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                            .background(earBg)
-                            .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(ear.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = earFg, modifier = Modifier.weight(1f))
-                            if (ear.isDone) {
-                                Icon(AppIcons.Check, null, tint = earFg, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("已服 ${TimeLogic.fmtTime(ear.checkIn?.doneAt ?: 0L)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = earFg)
-                            } else {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(earFg.copy(alpha = 0.55f)))
-                                Spacer(Modifier.width(6.dp))
-                                Text("${TimeLogic.fmtMin(ear.slot.startMin)} 待服", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = earFg.copy(alpha = 0.86f))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy((-24).dp)
+                ) {
+                    // 后面露出的标签耳：最多 3 张
+                    others.take(3).reversed().forEachIndexed { idx, st ->
+                        val tone = if (st.isDone) doneToneOf(st) else null
+                        val earBg = tone?.bg ?: PaperColors.Ears[idx % PaperColors.Ears.size]
+                        val earFg = tone?.fg ?: PaperColors.Ink
+                        val earSub = tone?.sub ?: PaperColors.Ink.copy(alpha = 0.86f)
+                        val ear = remember(st.slot.id, st.isDone) { st }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                                .background(earBg)
+                                .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(ear.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = earFg, modifier = Modifier.weight(1f))
+                                if (ear.isDone) {
+                                    Icon(AppIcons.Check, null, tint = earSub, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("已服 ${TimeLogic.fmtTime(ear.checkIn?.doneAt ?: 0L)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = earSub)
+                                } else {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(earFg.copy(alpha = 0.55f)))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("${TimeLogic.fmtMin(ear.slot.startMin)} 待服", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = earSub)
+                                }
                             }
                         }
                     }
-                }
-            }
-            // —— 最前展开卡：白暖纸浮卡 ——
-            item {
+                    // —— 最前展开卡：白暖纸浮卡 ——
                 val frontMed = med
                 val rec = focus.checkIn
                 val isInjection = frontMed?.kind == MedKind.INJECTION
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .offset(y = (-24).dp)
                         .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x24945C1C), spotColor = Color(0x24945C1C))
                         .clip(RoundedCornerShape(24.dp))
                         .background(PaperColors.Card)
@@ -569,20 +583,22 @@ private fun TodayTab(data: AppData, nowMillis: Long) {
                                 )
                             }
                         } else {
-                            // 已完成：深松绿实底对勾 + 记录时间
+                            // 已完成：按打卡时间分阶的松绿色实底 + 对勾 + 记录时间（最近打卡最深）
+                            val tone = focusTone ?: PaperColors.DoneTones.last()
                             Row(
-                                Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(50)).background(PaperColors.Pine),
+                                Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(50)).background(tone.bg),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(AppIcons.Check, null, tint = PaperColors.PineLight, modifier = Modifier.size(20.dp))
+                                Icon(AppIcons.Check, null, tint = tone.fg, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     "已打卡 · ${TimeLogic.fmtTime(rec?.doneAt ?: 0L)}" + (if (rec?.late == true) "（补打卡）" else ""),
-                                    fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.PineLight, letterSpacing = 1.sp
+                                    fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = tone.fg, letterSpacing = 1.sp
                                 )
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -742,10 +758,10 @@ private fun MedicinesTab(data: AppData) {
         }
         item { Text("每天几点吃药/打针，在这里添加和编辑", fontSize = 13.sp, color = PaperColors.Sub) }
 
-        // 药盒抽屉的静态版：彩色标签耳
+        // 药品页只保留一种暖砂标签色，不再四色轮换，避免花哨；颜色语义留给首页和状态。
         items(data.slots.size) { index ->
             val slot = data.slots[index]
-            val earColor = PaperColors.Ears[index % PaperColors.Ears.size]
+            val earColor = Color(0xFFF3E7D6)
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = PaperColors.Card),
@@ -761,13 +777,13 @@ private fun MedicinesTab(data: AppData) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(PaperColors.OrangeSoft),
+                            Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF3E6)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 TimeLogic.fmtMin(slot.startMin),
                                 fontSize = 14.sp,
-                                color = PaperColors.WarmText,
+                                color = PaperColors.Ink,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -836,9 +852,9 @@ private fun MedicinesTab(data: AppData) {
                             Text(med.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
                             Spacer(Modifier.width(8.dp))
                             Box(
-                                Modifier.clip(RoundedCornerShape(50)).background(PaperColors.Apricot).padding(horizontal = 8.dp, vertical = 2.dp)
+                                Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFF1E7D8)).padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
-                                Text(if (med.kind == MedKind.INJECTION) "注射" else "药片", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperColors.ChipText)
+                                Text(if (med.kind == MedKind.INJECTION) "注射" else "药片", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PaperColors.Sub)
                             }
                         }
                         if (med.dose.isNotBlank()) Text(med.dose, fontSize = 13.sp, color = PaperColors.Sub)
@@ -1387,29 +1403,57 @@ private fun SettingsTab(data: AppData) {
                         Text("（取决于手机自带的语音引擎，若引擎无男声会用默认声）", fontSize = 12.sp, color = PaperColors.Sub)
                     }
                     var voiceDraft by remember(data.voiceCustomText) { mutableStateOf(data.voiceCustomText) }
+                    // 进入设置页时显示上次试听结果，避免「点了没反应」
+                    var voiceMsg by remember {
+                        mutableStateOf(if (VoiceAnnouncer.lastMessage.isNotEmpty()) VoiceAnnouncer.lastMessage else "")
+                    }
+                    var voiceOk by remember { mutableStateOf(VoiceAnnouncer.lastOk) }
+                    val savedText = data.voiceCustomText
                     Text("自定义播报词（留空用默认）：", fontSize = 13.sp, color = PaperColors.Sub)
                     OutlinedTextField(
                         value = voiceDraft,
-                        onValueChange = { voiceDraft = it },
+                        onValueChange = { voiceDraft = it; if (voiceMsg.isNotEmpty()) voiceMsg = "" },
                         placeholder = { Text("例：{时段}时间到了，记得吃{药}") },
                         supportingText = { Text("可用 {时段} 代替时段名（如早餐药），{药} 代替药品名") },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = voiceDraft.trim()) }
+                            val trimmed = voiceDraft.trim()
+                            val wasDemo = VoiceAnnouncer.lastMessage.startsWith("正在试听")
+                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = trimmed) }
+                            if (wasDemo) { VoiceAnnouncer.lastMessage = ""; voiceMsg = "" }
+                            voiceOk = true
+                            voiceMsg = if (trimmed.isEmpty()) "已保存：恢复默认播报词" else "已保存播报词，到点就按这句播报"
                         }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)) { Text("保存播报词", fontWeight = FontWeight.Bold) }
                         OutlinedButton(onClick = {
-                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = voiceDraft.trim()) }
+                            val trimmed = voiceDraft.trim()
+                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = trimmed) }
                             VoicePlayer.stop(); VoiceAnnouncer.stop()
-                            VoiceAnnouncer.speak(context, data.voiceGender, voiceDraft.ifBlank { "该吃药了，早餐药" })
+                            val say = VoiceAnnouncer.previewText(MedRepository.load(context), trimmed)
+                            voiceOk = true
+                            voiceMsg = "正在准备试听：$say"
+                            VoiceAnnouncer.speak(context, data.voiceGender, say) { ok, reason ->
+                                // 播报词本身作为最新数据保存（草稿尚未改动时也一并保存）
+                                voiceOk = ok
+                                voiceMsg = if (ok) "正在试听：$say" else reason
+                            }
                         }, shape = RoundedCornerShape(14.dp)) { Text("试听", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
+                    }
+                    // 保存/试听反馈：成功用松绿，失败用深红，老人一眼能看清
+                    if (voiceMsg.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(voiceMsg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (voiceOk) PaperColors.Pine else Color(0xFFB3261E))
+                    } else if (voiceDraft.trim() != savedText.trim()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("修改还没保存，点「保存播报词」后到点才会生效", fontSize = 12.sp, color = PaperColors.WarmText)
                     }
                     Spacer(Modifier.height(8.dp))
                     // ===== 自定义录音播报 =====
                     var recState by remember { mutableStateOf("idle") }
                     var recSecs by remember { mutableStateOf(0) }
                     var recErr by remember { mutableStateOf("") }
+                    var recMsg by remember { mutableStateOf("") }
                     var audioRecorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
                     var recFile by remember { mutableStateOf<String?>(null) }
                     val hasMicPerm = micPermTick >= 0 && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -1438,7 +1482,7 @@ private fun SettingsTab(data: AppData) {
                             r.setOutputFile(VoiceAudioStore.file(context, name).absolutePath)
                             r.prepare(); r.start()
                             audioRecorder = r; recFile = name
-                            recState = "rec"; recErr = ""
+                            recState = "rec"; recErr = ""; recMsg = ""
                         } catch (e: Exception) {
                             recState = "err"; recErr = "录音启动失败：${e.message ?: "未知错误"}"
                         }
@@ -1450,9 +1494,10 @@ private fun SettingsTab(data: AppData) {
                         runCatching { audioRecorder?.release() }
                         audioRecorder = null
                         recState = "idle"
-                        if (save && ok && f != null && recSecs >= 1) {
+                        if (save && ok && f != null && recSecs >= 1 && VoiceAudioStore.exists(context, f)) {
                             VoiceAudioStore.delete(context, data.voiceCustomAudio)
                             MedRepository.updateSettings(context) { it.copy(voiceCustomAudio = f) }
+                            recMsg = "录音已保存：到点会优先播放这段录音"
                         } else {
                             if (f != null) VoiceAudioStore.delete(context, f)
                             if (save) { recState = "err"; recErr = "录音太短，请再说一遍再点完成" }
@@ -1477,13 +1522,21 @@ private fun SettingsTab(data: AppData) {
                             if (hasCustom) {
                                 OutlinedButton(onClick = {
                                     VoiceAnnouncer.stop()
-                                    VoicePlayer.playOnce(context, data.voiceCustomAudio)
+                                    VoicePlayer.playOnce(context, data.voiceCustomAudio) { ok, reason ->
+                                        recMsg = if (ok) "正在试听录音…" else reason
+                                    }
                                 }, shape = RoundedCornerShape(14.dp)) { Text("试听录音", color = PaperColors.Orange) }
                                 TextButton(onClick = {
+                                    VoicePlayer.stop()
                                     VoiceAudioStore.delete(context, data.voiceCustomAudio)
                                     MedRepository.updateSettings(context) { it.copy(voiceCustomAudio = "") }
+                                    recMsg = "已清除录音，改用上面的合成语音"
                                 }) { Text("清除", color = PaperColors.Sub) }
                             }
+                        }
+                        if (recMsg.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(recMsg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PaperColors.Pine)
                         }
                         Text(
                             if (hasCustom) "已设置录音播报：到点时优先播放您录的这段语音，不再用合成声音。"
@@ -1700,6 +1753,104 @@ private fun SwitchSetting(title: String, desc: String, checked: Boolean, onChang
     }
 }
 
+/**
+ * 更直观的时间选择：不用系统时钟表盘，而是
+ * 1) 先点一个常用时刻快捷按钮（老人最常用的整点/半点），
+ * 2) 需要更精确时再用 +/- 步进按钮，每下 15 分钟（长按连续步进由系统按键重复处理不了，这里提供 5 分钟微调按钮）。
+ * 全程大按钮大字，一键可见可点，避免旋转表盘误触。
+ */
+@Composable
+private fun TimeButton(label: String, minOfDay: Int, modifier: Modifier = Modifier, onPicked: (Int) -> Unit) {
+    val context = LocalContext.current
+    var showSheet by remember { mutableStateOf(false) }
+    OutlinedButton(modifier = modifier, onClick = { showSheet = true }, shape = RoundedCornerShape(14.dp)) {
+        Text("${label} " + TimeLogic.fmtMin(minOfDay), color = PaperColors.Ink)
+    }
+    if (showSheet) {
+        val h0 = minOfDay / 60
+        val m0 = minOfDay % 60
+        // 快捷时刻：早中晚各几档 + 当前值
+        val quick = linkedMapOf(
+            6 * 60 to "6:00", 6 * 60 + 30 to "6:30", 7 * 60 to "7:00", 7 * 60 + 30 to "7:30",
+            8 * 60 to "8:00", 9 * 60 to "9:00", 11 * 60 to "11:00", 11 * 60 + 30 to "11:30",
+            12 * 60 to "12:00", 12 * 60 + 30 to "12:30", 17 * 60 to "17:00", 17 * 60 + 30 to "17:30",
+            18 * 60 to "18:00", 18 * 60 + 30 to "18:30", 19 * 60 to "19:00", 20 * 60 to "20:00",
+            21 * 60 to "21:00", 21 * 60 + 30 to "21:30", 22 * 60 to "22:00"
+        )
+        AlertDialog(
+            onDismissRequest = { showSheet = false },
+            containerColor = PaperColors.Card,
+            titleContentColor = PaperColors.Ink,
+            textContentColor = PaperColors.Sub,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("选${label}时间", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("常用时间，点一下就选好：", fontSize = 13.sp, color = PaperColors.Sub)
+                    // 快捷时刻两行流式排列
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        quick.keys.chunked(5).forEach { rowMin ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowMin.forEach { m ->
+                                    val selected = minOfDay == m
+                                    OutlinedButton(
+                                        onClick = { onPicked(m); showSheet = false },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (selected) PaperColors.Apricot else PaperColors.Card,
+                                            contentColor = PaperColors.Ink
+                                        )
+                                    ) { Text(TimeLogic.fmtMin(m), fontSize = 14.sp, fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold) }
+                                }
+                            }
+                        }
+                    }
+                    Text("要更精确？用下面的 +/− 调：", fontSize = 13.sp, color = PaperColors.Sub, modifier = Modifier.padding(top = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onPicked(((minOfDay - 5 + 1440) % 1440)) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
+                        ) { Text("− 5分", fontWeight = FontWeight.Bold) }
+                        Text(TimeLogic.fmtMin(minOfDay), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Button(
+                            onClick = { onPicked(((minOfDay + 5) % 1440)) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
+                        ) { Text("+ 5分", fontWeight = FontWeight.Bold) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onPicked(((minOfDay - 15 + 1440) % 1440)) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
+                        ) { Text("− 15分", fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = { onPicked(((minOfDay + 15) % 1440)) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1E7D8), contentColor = PaperColors.Ink)
+                        ) { Text("+ 15分", fontWeight = FontWeight.Bold) }
+                    }
+                    Text("选好后自动生效，不用再点保存。", fontSize = 12.sp, color = PaperColors.Sub)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val picked = h0 * 60 + m0
+                    onPicked(picked)
+                    showSheet = false
+                }) { Text("就用 ${TimeLogic.fmtMin(minOfDay)}", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSheet = false }) { Text("取消", color = PaperColors.Sub) }
+            }
+        )
+    }
+}
+
 /** 暖纸风小行动按钮 */
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {
@@ -1709,18 +1860,6 @@ private fun SmallAction(label: String, onClick: () -> Unit) {
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)
     ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-}
-
-@Composable
-private fun TimeButton(label: String, minOfDay: Int, modifier: Modifier = Modifier, onPicked: (Int) -> Unit) {
-    val context = LocalContext.current
-    OutlinedButton(modifier = modifier, onClick = {
-        TimePickerDialog(
-            context,
-            { _, hour, minute -> onPicked(hour * 60 + minute) },
-            minOfDay / 60, minOfDay % 60, true
-        ).show()
-    }, shape = RoundedCornerShape(14.dp)) { Text("$label " + TimeLogic.fmtMin(minOfDay), color = PaperColors.Ink) }
 }
 
 /** 保存家人提醒的令牌与容忍分钟数 */

@@ -103,7 +103,9 @@ object MedRepository {
             val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             // 记录只保留最近 400 条，避免无限增长
             val trimmed = data.copy(records = data.records.takeLast(400))
-            sp.edit().putString(KEY_DATA, json.encodeToString(AppData.serializer(), trimmed)).apply()
+            // 用 commit() 同步落盘：桌面小组件 / 通知等其它组件可能立刻读取同一份 SharedPreferences，
+            // apply() 是异步写盘，极端情况下会读到旧值（造成小组件不同步）。
+            sp.edit().putString(KEY_DATA, json.encodeToString(AppData.serializer(), trimmed)).commit()
             _data.value = trimmed
         }
     }

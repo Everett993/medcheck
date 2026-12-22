@@ -1,5 +1,7 @@
 package com.medcheck.app.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import com.medcheck.app.R
 
@@ -10,14 +12,16 @@ object WidgetUpdater {
     fun updateAll(context: Context) {
         val app = context.applicationContext
         try {
-            val mgr = android.appwidget.AppWidgetManager.getInstance(app)
+            val mgr = AppWidgetManager.getInstance(app)
+            val cn = ComponentName(app, MedWidgetReceiver::class.java)
+            val ids = mgr.getAppWidgetIds(cn)
+            if (ids.isEmpty()) return
             val views = buildViews(app)
-            mgr.updateAppWidget(android.content.ComponentName(app, MedWidgetReceiver::class.java), views)
+            for (id in ids) {
+                mgr.updateAppWidget(id, views)
+            }
             // ListView 数据源：通知工厂重新拉取最新数据（打卡后行状态要立刻变）
-            mgr.notifyAppWidgetViewDataChanged(
-                mgr.getAppWidgetIds(android.content.ComponentName(app, MedWidgetReceiver::class.java)),
-                R.id.w_rows
-            )
+            mgr.notifyAppWidgetViewDataChanged(ids, R.id.w_rows)
         } catch (e: Exception) {
             // 没有小组件实例 / 桌面未就绪时静默忽略
         }

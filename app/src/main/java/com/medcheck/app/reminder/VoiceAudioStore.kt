@@ -61,14 +61,32 @@ object VoicePlayer {
         current = null
     }
 
-    /** 播放一段录音；自动在播完后释放。 */
-    fun playOnce(context: Context, fileName: String) {
+    /**
+     * 播放一段录音；播完自动释放。[onResult] 回调成功开始播放或失败原因，
+     * 设置页「试听录音」据此给用户提示，不会出现点了没反应的情况。
+     */
+    fun playOnce(context: Context, fileName: String, onResult: ((Boolean, String) -> Unit)? = null) {
         stop()
+        val f = VoiceAudioStore.file(context, fileName)
+        if (!f.exists() || f.length() <= 0L) {
+            onResult?.invoke(false, "录音文件不存在，请重新录一段")
+            return
+        }
         val p = VoiceAudioStore.play(context, fileName)
         current = p
-        p?.setOnCompletionListener { mp ->
+        if (p == null) {
+            onResult?.invoke(false, "录音播放失败，请检查媒体音量")
+            return
+        }
+        onResult?.invoke(true, "")
+        p.setOnCompletionListener { mp ->
             runCatching { mp.release() }
             if (current === mp) current = null
+        }
+        p.setOnErrorListener { mp, _, _ ->
+            runCatching { mp.release() }
+            if (current === mp) current = null
+            true
         }
     }
 }

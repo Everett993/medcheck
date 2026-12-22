@@ -26,4 +26,16 @@ object PaperColors {
     val Hairline = Color(0xFFEADBCB)
     val WarmText = Color(0xFF9A3412)
     val Ears = listOf(Coral, Lilac, Apricot, Mint)
+
+    /** 已完成卡片的绿色深浅阶：索引越大越深（按当天打卡时间排序，越近打卡越深）。 */
+    val DoneTones = listOf(
+        DoneTone(Color(0xFFD6EEE4), Color(0xFF123F36), Color(0xFF2A5C52)), // 1 最浅 · 晨雾松绿
+        DoneTone(Color(0xFFA8DCC8), Color(0xFF0E3F35), Color(0xFF1F5A4D)), // 2 浅
+        DoneTone(Color(0xFF6DC2A6), Color(0xFF0B322B), Color(0xFF0E4239)), // 3 中
+        DoneTone(Color(0xFF2F9C80), Color(0xFFFFFBF3), Color(0xFFD5EDE3)), // 4 深
+        DoneTone(Pine, PineLight, PineSoft), // 5 最深 · 松绿
+    )
 }
+
+/** 已完成卡片的一档绿色：底色、主文字色、次文字色（浅底配深字，深底配浅字，保证对比度）。 */
+data class DoneTone(val bg: Color, val fg: Color, val sub: Color)
