@@ -7,7 +7,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 打卡佐证：语音确认（按住说话）需要录音权限 -->
+    <!-- 拍照打卡：应用内相机预览与拍照 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- 自定义录音播报（设置页录一段到点播报的提醒语音）需要录音权限 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 精确闹钟：让"到点吃药"准时触发，不被系统休眠延迟（需在系统设置里授予"闹钟和提醒"权限） -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -61,6 +64,14 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.MedCheck.FullScreen" />
 
+        <!-- 拍照打卡：CameraX 自定义拍照页（应用内实时预览 + 请对准药品拍摄 + 大快门） -->
+        <activity
+            android:name=".ui.PhotoCaptureActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MedCheck.Capture" />
+
         <!-- 桌面小组件 -->
         <!-- 注意：小组件 receiver 必须 exported=true，否则系统桌面无法发现/绑定，小组件无法添加或显示 -->
         <receiver
@@ -85,14 +96,6 @@
         <receiver
             android:name=".widget.WidgetUpdaterReceiver"
             android:exported="false" />
-
-        <!-- 小组件「拍照打卡」透明中转页：点卡片直接调相机，拍完自动记录退出 -->
-        <activity
-            android:name=".widget.WidgetPhotoActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.MedCheck.FullScreen" />
 
         <!-- 打卡完成后的“已打卡 / 撤销”后台接收器 -->
         <receiver

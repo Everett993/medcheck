@@ -3,7 +3,6 @@ package com.medcheck.app.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.medcheck.app.fullScreenCheckInIntent
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.widget.WidgetUpdater
@@ -32,13 +31,7 @@ class ActionReceiver : BroadcastReceiver() {
             ACTION_WIDGET_CHECK_IN -> {
                 val existing = MedRepository.findRecord(app, date, slotId)
                 if (existing != null) return // 已打卡：不可重复、不可撤销
-                val isOverdue = TimeLogic.isToday(date) && TimeLogic.todayMin() >= slot.endMin
-                // 强绑定 或 已超时（补打卡）：一键打卡需要先做拍照或语音确认，跳到确认界面
-                if (data.strongBinding || isOverdue) {
-                    val medId0 = intent.getStringExtra(EXTRA_MED_ID) ?: slot.defaultMedId
-                    app.startActivity(fullScreenCheckInIntent(app, slotId, date, medId0))
-                    return
-                }
+                // 拍照非强制：通知/小组件上的「打卡」直接记下时间（超时也是补打卡，不再强跳确认页）
                 // 如果通知里带了具体药品，用通知里的；否则用时段默认绑定
                 val medId = intent.getStringExtra(EXTRA_MED_ID) ?: slot.defaultMedId
                 val med = medId?.let { id -> data.medicines.firstOrNull { it.id == id } }

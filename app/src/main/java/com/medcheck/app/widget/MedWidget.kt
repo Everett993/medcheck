@@ -12,7 +12,7 @@ import com.medcheck.app.R
 
 /**
  * 桌面大卡片：显示今天全部时段（可上下滑动），点击任意位置打开 App。
- * v2.8 药盒抽屉：暖米纸底 + 彩色标签耳叠卡，和 App 主界面同款视觉。
+ * v2.85 时间流小组件：淡紫奶油底 + 白色圆角卡，按时间排今天各时段，和 App 主界面同款视觉。
  *
  * 重要：ListView 类型的小组件必须在 RemoteViews 上调用 setRemoteAdapter 绑定
  * RemoteViewsService，否则列表永远是空的（会一直显示“还没有设置时段”）。

@@ -13,8 +13,8 @@ android {
         applicationId = "com.medcheck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.84"
+        versionCode = 23
+        versionName = "2.85"
         // App 名称自动带上版本号（如"药记 v1.5"），升版本只改上面的 versionName
         resValue("string", "app_name", "药记 v${versionName}")
     }
@@ -70,4 +70,11 @@ dependencies {
 
     // JSON 记录存储
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
+    // 拍照打卡：CameraX 应用内预览 + 拍照（1.4.x 稳定版，兼容 compileSdk 35）
+    val cameraxVersion = "1.4.2"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
 }

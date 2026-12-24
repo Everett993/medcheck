@@ -41,7 +41,7 @@ data class AppData(
     val familyPushToken: String = "",
     /** 到点后超过多少分钟仍未打卡，就提醒家人（默认 30 分钟） */
     val familyUncheckinMinutes: Int = 30,
-    /** 强绑定打卡：开启后，打卡必须先做一件事——拍照或语音（确认真的吃药） */
+    /** 旧版强绑定开关：v2.85 起拍照为非强制入口，仅为兼容旧数据保留字段 */
     val strongBinding: Boolean = false,
     /** 佐证文件（照片/录音）保留天数，到期自动删除（默认 3 天） */
     val evidenceDays: Int = 3

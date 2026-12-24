@@ -1,63 +1,45 @@
 package com.medcheck.app.ui
 
-// v2.8 药盒抽屉：暖米纸感全站重设计（保留全部业务逻辑）
-// fix-乱码: 新增注释以失效 Gradle 构建缓存，强制 UTF-8 重新编译中文界面文案
+// v2.85「淡紫奶油 · 粉彩卡片」：全局外壳（悬浮胶囊底栏 + 页面切换动画）+ 今天 Tab 时间流 + 更新弹窗
+// 其它三个 Tab 已拆分到 SettingsTab.kt / HistoryTab.kt / MedicinesTab.kt
 
-import android.app.TimePickerDialog
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,47 +47,42 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.medcheck.app.data.AppData
-import com.medcheck.app.data.CheckIn
-import com.medcheck.app.data.DoseSlot
 import com.medcheck.app.data.EvidenceKind
 import com.medcheck.app.data.MedKind
-import com.medcheck.app.data.Medicine
 import com.medcheck.app.data.MedRepository
+import com.medcheck.app.data.Medicine
 import com.medcheck.app.data.SlotDayState
 import com.medcheck.app.data.TimeLogic
-import com.medcheck.app.ui.DoneTone
-import com.medcheck.app.reminder.AlarmScheduler
 import com.medcheck.app.reminder.EvidenceStore
 import com.medcheck.app.reminder.NotificationHelper
-import com.medcheck.app.reminder.VoiceAnnouncer
-import com.medcheck.app.reminder.VoiceAudioStore
-import com.medcheck.app.reminder.VoicePlayer
 import com.medcheck.app.update.SelfUpdater
-import com.medcheck.app.widget.MedWidgetReceiver
 import com.medcheck.app.widget.WidgetUpdater
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.time.YearMonth
 import kotlin.math.roundToInt
 
-/** 药盒抽屉：首页主角与小组件同一套顺序——进行中 > 下一个要到点的 > 超时未打卡 > 已完成（最后一个） */
+/** 首页焦点：进行中 > 最近待服 > 超时未打卡 > 最后一个已完成 */
 private fun focusState(states: List<SlotDayState>): SlotDayState? {
     val ordered = states.sortedBy { it.slot.startMin }
     return ordered.firstOrNull { it.isDue }
@@ -114,53 +91,45 @@ private fun focusState(states: List<SlotDayState>): SlotDayState? {
         ?: ordered.lastOrNull()
 }
 
-/** 以毫米:ss 显示到目标时刻的剩余时间 */
+/** 距离目标时刻还有多久（x分钟 / x时y分） */
 private fun fmtRemain(targetEpochMillis: Long): String {
     val diff = (targetEpochMillis - System.currentTimeMillis()).coerceAtLeast(0L)
     val totalSec = diff / 1000L
     val h = totalSec / 3600
     val m = (totalSec % 3600) / 60
-    return if (h > 0) "${h}时${m}分" else "${m}分钟"
+    return if (h > 0) "${h}小时${m}分" else "${m}分钟"
 }
 
-/** 已经过去多久：x时y分 / y分钟 */
+/** 已经过去多久 */
 private fun fmtElapsed(elapsedMillis: Long): String {
     val totalMin = (elapsedMillis.coerceAtLeast(0L)) / 60_000L
     val h = totalMin / 60
     val m = totalMin % 60
-    return if (h > 0) "${h}时${m}分" else "${m}分钟"
+    return if (h > 0) "${h}小时${m}分" else "${m}分钟"
 }
 
-/**
- * 已完成卡片的绿色档位：按当天所有已完成时段的打卡时间排序，
- * 越早打卡越浅、最近打卡最深（总数 ≤1 时直接用最深一档）。
- */
-private fun doneToneOf(states: List<SlotDayState>, st: SlotDayState): DoneTone {
+/** 已打卡卡片绿色档位：按打卡先后越深越浓（同天共 1 顿用最深档）。 */
+private fun doneToneIndex(states: List<SlotDayState>, st: SlotDayState): Int {
     val order = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }.map { it.slot.id }
     val total = order.size
     val rank = order.indexOf(st.slot.id).coerceAtLeast(0)
-    val idx = if (total <= 1) PaperColors.DoneTones.lastIndex
-    else (rank.toFloat() * PaperColors.DoneTones.lastIndex / (total - 1)).roundToInt()
-    return PaperColors.DoneTones[idx]
+    return if (total <= 1) 4 else (rank.toFloat() * 4f / (total - 1)).roundToInt()
 }
 
-/** 返回当前时段的状态短标签与颜色 */
-private data class FocusInfo(val label: String, val fg: Color, val bg: Color, val urgent: Boolean)
+/** 已完成薄荷绿的 5 档：0 最浅 … 4 最深。 */
+private val DoneMintTones = listOf(
+    Color(0xFFDBF5E8),
+    Color(0xFFC6EFDC),
+    Color(0xFFB3E9CF),
+    Color(0xFFA1E2C1),
+    Color(0xFF8FDAB5),
+)
 
-private fun focusInfo(state: SlotDayState): FocusInfo = when {
-    state.isDone -> FocusInfo("已完成", PaperColors.Pine, PaperColors.PineSoft, false)
-    state.isDue -> FocusInfo("进行中", PaperColors.WarmText, PaperColors.Apricot, true)
-    state.isOverdue -> FocusInfo("超时未打卡", PaperColors.OverdueText, Color(0xFFFFC9BF), true)
-    else -> FocusInfo("还未到时间", PaperColors.Sub, Color(0xFFF1E7D8), false)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen() {
     val context = LocalContext.current
     val data by MedRepository.data.collectAsState()
     var tab by remember { mutableStateOf(0) }
-    // 每分钟刷新一次“当前时间”，让时段状态（进行中 / 超时）自动变化
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -169,10 +138,9 @@ fun HomeScreen() {
         }
     }
 
-    // 启动时自动检查新版本（静默，发现新版才弹窗询问）
+    // 启动时静默检查新版本（发现新版才弹窗）
     var pendingUpdate by remember { mutableStateOf<SelfUpdater.UpdateInfo?>(null) }
     var autoUpdating by remember { mutableStateOf(false) }
-    // 下载进度（0f~1f）；null=没在下
     var dlProgress by remember { mutableStateOf<Float?>(null) }
     var dlDetail by remember { mutableStateOf("") }
     val updateScope = rememberCoroutineScope()
@@ -181,1908 +149,1012 @@ fun HomeScreen() {
         if (info != null) pendingUpdate = info
     }
     pendingUpdate?.let { info ->
-        AlertDialog(
-            onDismissRequest = { if (!autoUpdating) pendingUpdate = null },
-            containerColor = PaperColors.Card,
-            titleContentColor = PaperColors.Ink,
-            textContentColor = PaperColors.Sub,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("发现新版本 v${info.versionName}", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column {
-                    if (autoUpdating) {
-                        Text(
-                            dlDetail.ifBlank { "正在连接下载源…" },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        androidx.compose.ui.viewinterop.AndroidView(
-                            factory = { ctx ->
-                                android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
-                                    max = 100
-                                }
-                            },
-                            update = { bar ->
-                                bar.progress = ((dlProgress ?: 0f) * 100).toInt()
-                            }
-                        )
-                    } else {
-                        Text("是否下载并安装更新？下载过程中会实时显示进度、速度和剩余时间，下载完成后弹出系统安装界面，点\"安装\"即可。")
-                    }
-                }
-            },
-            confirmButton = {
-                if (!autoUpdating) {
-                    TextButton(onClick = {
-                        autoUpdating = true
-                        dlProgress = 0f
-                        updateScope.launch {
-                            val file = SelfUpdater.downloadApk(context, info) { p ->
-                                dlProgress = p.percent / 100f
-                                val eta = if (p.etaSec > 0) "，约剩 ${p.etaSec} 秒" else ""
-                                dlDetail = "已下载 ${p.downloadedMB}/${p.totalMB}MB（${p.percent}%）· 速度 ${p.speedMB}MB/s · ${p.source}${eta}"
-                            }
-                            autoUpdating = false
-                            dlProgress = null
-                            pendingUpdate = null
-                            if (file == null) return@launch
-                            if (!SelfUpdater.hasInstallPermission(context)) {
-                                SelfUpdater.openInstallPermissionSettings(context)
-                            } else {
-                                SelfUpdater.installApk(context, file)
-                            }
+        if (autoUpdating) {
+            NewVersionDialog(
+                title = "发现新版本 v${info.versionName}",
+                body = dlDetail.ifBlank { "正在连接下载源…" },
+                progress = dlProgress,
+                busy = true,
+                onConfirm = {},
+                onDismiss = null,
+                onDismissRequest = {}
+            )
+        } else {
+            NewVersionDialog(
+                title = "发现新版本 v${info.versionName}",
+                body = "是否下载并安装更新？下载过程会实时显示进度，完成后弹出系统安装界面，点「安装」即可。",
+                progress = null,
+                busy = false,
+                onConfirm = {
+                    autoUpdating = true
+                    dlProgress = 0f
+                    updateScope.launch {
+                        val file = SelfUpdater.downloadApk(context, info) { p ->
+                            dlProgress = p.percent / 100f
+                            val eta = if (p.etaSec > 0) "，约剩 ${p.etaSec} 秒" else ""
+                            dlDetail = "已下载 ${p.downloadedMB}/${p.totalMB}MB（${p.percent}%）· ${p.speedMB}MB/s${eta}"
                         }
-                    }) { Text("下载安装", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-                }
-            },
-            dismissButton = {
-                if (!autoUpdating) {
-                    TextButton(onClick = { pendingUpdate = null }) { Text("暂不", color = PaperColors.Sub) }
-                }
-            }
-        )
-    }
-
-    Scaffold(
-        containerColor = PaperColors.Paper,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("药记", fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
-                        Spacer(Modifier.width(8.dp))
-                        Text("按时吃药 · 好好生活", fontSize = 12.sp, color = PaperColors.Sub)
+                        autoUpdating = false
+                        dlProgress = null
+                        pendingUpdate = null
+                        if (file == null) return@launch
+                        if (!SelfUpdater.hasInstallPermission(context)) {
+                            SelfUpdater.openInstallPermissionSettings(context)
+                        } else {
+                            SelfUpdater.installApk(context, file)
+                        }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PaperColors.Paper
+                onDismiss = { pendingUpdate = null },
+                onDismissRequest = { pendingUpdate = null }
+            )
+        }
+    }
+
+    // 淡紫奶油底：顶部淡紫白渐变 → 中段粉白 → 底部淡紫蓝
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFFF0EEFA), Color(0xFFF7F6FC), Color(0xFFF1EFFA), Color(0xFFEAE8FA))
                 )
             )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = PaperColors.Card,
-                tonalElevation = 0.dp
-            ) {
-                val tabs = listOf(
-                    Triple("今天", AppIcons.Home, 0),
-                    Triple("药品", AppIcons.Pill, 1),
-                    Triple("历史", AppIcons.History, 2),
-                    Triple("设置", AppIcons.Settings, 3)
-                )
-                tabs.forEach { (label, icon, i) ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i },
-                        icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp)) },
-                        label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = PaperColors.WarmText,
-                            selectedTextColor = PaperColors.WarmText,
-                            indicatorColor = PaperColors.OrangeSoft,
-                            unselectedIconColor = Color(0xFF8A7868),
-                            unselectedTextColor = Color(0xFF8A7868)
-                        )
-                    )
+    ) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val dir = if (forward) 1 else -1
+                    (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it * dir / 8 }) togetherWith
+                        (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it * dir / 10 })
+                },
+                label = "tab",
+                modifier = Modifier.weight(1f)
+            ) { t ->
+                when (t) {
+                    0 -> TodayTab(data, nowMillis)
+                    1 -> MedicinesTab(data)
+                    2 -> HistoryTab(data)
+                    else -> SettingsTab(data)
                 }
             }
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            when (tab) {
-                0 -> TodayTab(data, nowMillis)
-                1 -> MedicinesTab(data)
-                2 -> HistoryTab(data)
-                3 -> SettingsTab(data)
+
+        // ===== 悬浮胶囊底部导航 =====
+        FloatingBottomNav(
+            tab = tab,
+            onSelect = { tab = it },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+/** 新版更新弹窗（带可选进度条）。 */
+@Composable
+private fun NewVersionDialog(
+    title: String,
+    body: String,
+    progress: Float?,
+    busy: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: (() -> Unit)?,
+    onDismissRequest: () -> Unit
+) {
+    AlertDialogCompat(
+        title = title,
+        body = body,
+        confirmText = if (busy) "下载中…" else "下载安装",
+        onConfirm = onConfirm,
+        dismissText = if (onDismiss != null) "暂不" else null,
+        onDismiss = onDismiss,
+        onDismissRequest = onDismissRequest,
+        extraContent = if (progress != null) {
+            {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(PillShape)
+                        .background(Color(0xFFECEAF6))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .height(10.dp)
+                            .clip(PillShape)
+                            .background(Brush.horizontalGradient(listOf(PaperColors.Lavender, PaperColors.Violet)))
+                    )
+                }
+            }
+        } else null
+    )
+}
+
+/** 底部悬浮胶囊导航：白底 + 柔投影；选中项：浅紫底圆形/胶囊 + 实心紫色图标 + 深紫文字。 */
+@Composable
+private fun FloatingBottomNav(
+    tab: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // 每项：未选中图标 / 选中图标 / 标签
+    data class NavItem(val label: String, val idle: ImageVector, val active: ImageVector)
+    val items = listOf(
+        NavItem("今天", AppIcons.Calendar, AppIcons.HomeFill),
+        NavItem("药品", AppIcons.BagOutline, AppIcons.BagFill),
+        NavItem("历史", AppIcons.History, AppIcons.HistoryFill),
+        NavItem("设置", AppIcons.Settings, AppIcons.SettingsFill),
+    )
+    Box(
+        modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(74.dp)
+                .shadow(18.dp, PillShape, clip = false, ambientColor = Color(0x1F1E2230), spotColor = Color(0x1F1E2230))
+                .clip(PillShape)
+                .background(Color(0xFFFDFCFF))
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { i, item ->
+                val selected = tab == i
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(role = Role.Tab) { onSelect(i) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Box(
+                            Modifier
+                                .width(64.dp)
+                                .height(40.dp)
+                                .clip(PillShape)
+                                .background(if (selected) Color(0xFFE9E3FA) else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (selected) item.active else item.idle,
+                                contentDescription = item.label,
+                                tint = if (selected) Color(0xFF6F4EDB) else Color(0xFFA4A7B8),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            item.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color(0xFF2E2358) else Color(0xFF8E91A6)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-// ===================== 今天：药盒抽屉 =====================
+// ===================== 今天：时间流（5 天轻日历 + 竖直时间轴 + 粉彩卡片） =====================
 
 @Composable
 private fun TodayTab(data: AppData, nowMillis: Long) {
     val context = LocalContext.current
-    // 依赖 nowMillis 使其每分钟重新计算；按开始时间升序，卡片与计数的先后都以此为准
-    val states = remember(data, nowMillis / 60_000) { TimeLogic.todayStates(data).sortedBy { it.slot.startMin } }
+    val today = TimeLogic.today()
+
+    // 5 天轻日历：前两天 / 今天 / 后两天
+    val stripDays = remember(today) { (0L..4L).map { today.plusDays(it - 2) } }
+    var pickedDate by remember(today) { mutableStateOf(today) }
+    val isToday = pickedDate == today
+    val dateStr = TimeLogic.dateStr(pickedDate)
+    val nowMin = when {
+        isToday -> TimeLogic.todayMin()
+        pickedDate.isBefore(today) -> 24 * 60 - 1
+        else -> 0
+    }
+    val states = remember(data, dateStr, nowMin, nowMillis / 60_000) {
+        TimeLogic.statesOn(data, dateStr, nowMin).sortedBy { it.slot.startMin }
+    }
     val focus = remember(states) { focusState(states) }
-    val date = TimeLogic.today()
     val weekNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+    var dialogSlot by remember { mutableStateOf<SlotDayState?>(null) }
+    var viewPhoto by remember { mutableStateOf<String?>(null) }
+    val photoLauncher = rememberPhotoCheckIn { _, _ ->
+        afterChange(context)
+        android.widget.Toast.makeText(context, "已记录 · 拍照打卡", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    fun medOf(st: SlotDayState): Medicine? =
+        st.slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
+
+    fun directCheckIn(st: SlotDayState) {
+        val record = MedRepository.checkIn(context, st.date, st.slot, medOf(st))
+        afterChange(context)
+        NotificationHelper.showDoneReceipt(context, record)
+        android.widget.Toast.makeText(
+            context,
+            "已记录 · ${st.slot.name}" + (if (record.late) "（补打卡）" else ""),
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    // 焦点卡两个动作：准时直接执行（拍照直进相机 / 普通直接记录）；超时先弹补打卡/备注弹窗
+    val onPhotoAction: (SlotDayState) -> Unit = { st ->
+        if (st.isOverdue) dialogSlot = st
+        else photoLauncher.launch(st.slot, st.date, "", medOf(st)?.kind ?: MedKind.PILL)
+    }
+    val onNormalAction: (SlotDayState) -> Unit = { st ->
+        if (st.isOverdue) dialogSlot = st else directCheckIn(st)
+    }
+
+    val listState = rememberLazyListState()
+    // 打开/切换日期时定位到焦点卡；每分钟刷新不重新定位
+    LaunchedEffect(pickedDate, states.size) {
+        val idx = states.indexOfFirst { it === focus }
+        if (idx >= 0) listState.scrollToItem(2 + idx)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 126.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // —— 标题行：大标题 + 完成进度胶囊 ——
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "${date.monthValue}月${date.dayOfMonth}日 · ${weekNames[date.dayOfWeek.value - 1]}",
-                    fontSize = 13.sp,
-                    color = PaperColors.Sub
+                    if (isToday) "今日用药" else "${pickedDate.monthValue}月${pickedDate.dayOfMonth}日用药",
+                    fontSize = 30.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink,
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 if (states.isNotEmpty()) {
-                    Text(
-                        "今天第 ${states.indexOf(focus).coerceAtLeast(0) + 1} / ${states.size} 顿",
-                        fontSize = 12.sp,
-                        color = PaperColors.Sub
-                    )
+                    val doneCnt = states.count { it.isDone }
+                    val finished = doneCnt == states.size
+                    Row(
+                        Modifier
+                            .clip(PillShape)
+                            .background(Color(0xFFECEBF3))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "$doneCnt/${states.size}",
+                            fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                            color = if (finished) PaperColors.Pine else Color(0xFF2F8F6B)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("已完成", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF5E6274))
+                    }
                 }
             }
         }
-        item { Spacer(Modifier.height(6.dp)) }
 
-        if (focus == null) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = PaperColors.Card),
-                    elevation = CardDefaults.cardElevation(0.dp)
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(24.dp)) {
-                        Text("还没有设置时段", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
-                        Spacer(Modifier.height(6.dp))
-                        Text("去「药品」页添加每天的吃药/打针时段，到点药记会提醒你。", fontSize = 14.sp, color = PaperColors.Sub)
+        // —— 5 天轻日历 ——
+        item {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)
+            ) {
+                stripDays.forEach { d ->
+                    val sel = d == pickedDate
+                    val past = d.isBefore(today)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (sel) Brush.verticalGradient(listOf(Color(0xFFA893F5), Color(0xFF8B7BEF)))
+                                else androidx.compose.ui.graphics.SolidColor(Color(0xE8EEEDF3))
+                            )
+                            .clickable { pickedDate = d }
+                            .padding(vertical = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            if (d == today) "今天" else weekNames[d.dayOfWeek.value - 1],
+                            fontSize = 12.sp,
+                            fontWeight = if (sel) FontWeight.Medium else FontWeight.Medium,
+                            color = if (sel) Color.White.copy(alpha = 0.95f) else Color(0xFF5A5E70)
+                        )
+                        Text(
+                            "${d.dayOfMonth}",
+                            fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                            color = if (sel) Color.White else PaperColors.Ink
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        val doneOn = remember(data, d) {
+                            val ds = TimeLogic.dateStr(d)
+                            statesOnDay(data, ds).let { list ->
+                                val total = list.size
+                                val done = list.count { it.isDone }
+                                when {
+                                    total == 0 -> "none"
+                                    done == total -> "full"
+                                    done > 0 -> "part"
+                                    else -> "none"
+                                }
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        sel -> Color.White
+                                        doneOn == "full" -> Color(0xFF2BB673)
+                                        doneOn == "part" -> Color(0xFF2BB673)
+                                        past -> Color(0xFFC9CAD6)
+                                        else -> Color(0xFFC9CAD6)
+                                    }
+                                )
+                        )
                     }
+                }
+            }
+        }
+
+        if (states.isEmpty()) {
+            item {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .softCard(shape = RoundedCornerShape(26.dp), color = Color(0xFFFCFBFE), elevation = 10.dp)
+                        .padding(horizontal = 24.dp, vertical = 28.dp)
+                ) {
+                    Text("还没有设置时段", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
+                    Spacer(Modifier.height(6.dp))
+                    Text("去「药品」页添加每天的吃药/打针时段，到点药记会提醒你。", fontSize = 15.sp, color = PaperColors.Sub)
                 }
             }
         } else {
-            val info = focusInfo(focus)
-            val med = focus.slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
-            val startEpoch = TimeLogic.startOf(date, focus.slot)
-
-
-            // —— 首屏主角：当前时段状态 + 极端尺度时间 ——
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(8.dp).clip(CircleShape)
-                            .background(if (focus.isDone) PaperColors.Pine else if (focus.isOverdue) Color(0xFFB3261E) else PaperColors.Orange)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when {
-                            focus.isDone -> "${focus.slot.name} · 已完成打卡"
-                            focus.isDue -> "${focus.slot.name} · 现在该${if (med?.kind == MedKind.INJECTION) "打针" else "吃药"}了"
-                            focus.isOverdue -> "${focus.slot.name} · 已超时还没打卡"
-                            else -> "下一顿 · ${focus.slot.name}"
-                        },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = when {
-                            focus.isDone -> PaperColors.Pine
-                            focus.isOverdue -> PaperColors.OverdueText
-                            else -> PaperColors.WarmText
-                        }
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        TimeLogic.fmtMin(focus.slot.startMin),
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 78.sp,
-                        lineHeight = 78.sp,
-                        fontWeight = FontWeight.Light,
-                        letterSpacing = (-2).sp,
-                        color = PaperColors.Ink
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "– ${TimeLogic.fmtMin(focus.slot.endMin)}",
-                        fontSize = 19.sp,
-                        color = PaperColors.Sub,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                }
-                Text(
-                    when {
-                        focus.isDone -> "今天第 ${states.indexOf(focus) + 1} 顿已服 · 共 ${states.size} 顿"
-                        focus.isDue -> "今天第 ${states.indexOf(focus) + 1} 顿 · 共 ${states.size} 顿 · 还剩 ${fmtRemain(TimeLogic.endOf(date, focus.slot))}"
-                        focus.isOverdue -> "已超过结束时间 ${fmtElapsed(nowMillis - TimeLogic.endOf(date, focus.slot))} · 共 ${states.size} 顿"
-                        else -> "还有 ${fmtRemain(startEpoch)} 到点 · 今天第 ${states.indexOf(focus) + 1} 顿 / 共 ${states.size} 顿"
-                    },
-                    fontSize = 12.sp,
-                    color = PaperColors.Sub
-                )
-                Spacer(Modifier.height(16.dp))
-            }
-
-            // —— 药盒抽屉（不限个数）——
-            // 排序：展开的是现在该打卡（进行中）的时段；没有进行中的就展开下一个最近要到点的待服时段，
-            // 全天都过点还没打就展开最早超时的那一顿。点任意一张收起耳可以临时把它换到展开位（再点一次还原）。
-            // 已打卡的按打卡先后从早到晚叠在最上面（最早最浅、最近最深）；其余未打卡的按开始时间
-            // 叠在展开卡下方，未到时间的显示彩色耳。每个时段都是一张真实卡片，多了就在页内上下滑。
-            item {
-                val doneList = states.filter { it.isDone }.sortedBy { it.checkIn?.doneAt ?: 0L }
-                val undone = states.filter { !it.isDone } // states 已按开始时间升序
-                var picked by remember(data.slots.map { it.id }) { mutableStateOf<String?>(null) }
-                // 展开位与小组件第一条一致：进行中 > 下一个要到点的待服 > 最早超时
-                val defaultFront = undone.firstOrNull { it.isDue }
-                    ?: undone.firstOrNull { it.isUpcoming }
-                    ?: undone.firstOrNull()
-                val front = undone.firstOrNull { it.slot.id == picked } ?: defaultFront
-                val later = undone.filter { it !== front }
-                fun pickEar(st: SlotDayState) {
-                    picked = if (picked == st.slot.id) null else st.slot.id
-                }
-                val doneGroups = groupEars(doneList, states) { st -> earToneOf(st, states) }
-                // 下面这些先画，等于垫在最底层：最下面、最远的待服耳朵；最后画 front，压在它们上面
-                val laterGroups = groupEars(later.reversed(), states) { st -> earToneOf(st, states) }
-                // 所有折叠耳（已打卡各组在前、待服各组在后）放同一个负间距 Column：每张耳都真实上叠 24dp，
-                // 不再用 offset（offset 不改布局占位，会让相邻卡之间露出纸色缝隙）；展开卡紧贴其下同属一列。
-                Column(verticalArrangement = Arrangement.spacedBy((-24).dp)) {
-                    doneGroups.forEach { EarStack(it, ::pickEar) }
-                    laterGroups.forEach { EarStack(it, ::pickEar) }
-                    if (front != null) {
-                        ExpandedCard(
-                            state = front,
-                            data = data,
-                            nowMillis = nowMillis,
-                            index = states.indexOf(front) + 1,
-                            total = states.size
-                        )
-                    } else if (doneList.isEmpty()) {
-                        CompletedAllCard(states.size)
-                    }
-                }
-            }
-
-            // —— 手写批注 ——
-            item {
-                Text(
-                    when {
-                        focus.isDone -> "这一顿记好了，下一顿药记替你守着。"
-                        focus.isDue -> "吃完记得点一下，药记替你记着。"
-                        focus.isOverdue -> "别着急，补打卡时拍张照或说一句就行。"
-                        else -> "到点前先准备好药，药记会准时叫你。"
-                    },
-                    fontFamily = FontFamily.Cursive,
-                    fontSize = 17.sp,
-                    color = PaperColors.Hand,
-                    modifier = Modifier.padding(start = 6.dp, top = 2.dp).offset(y = (-12).dp)
-                )
-            }
-        }
-    }
-}
-
-/**
- * 收起状态的标签耳：一行显示时段名 + 右侧状态（已服时间 / 待服时间）。
- * 后面叠在展开卡下方，圆角只做上两角，压住下面那张卡。
- */
-/** 折叠耳的配色：已完成走绿色渐变（最早浅、最近深），进行中杏黄，超时珊瑚，待服按位置轮换四色。 */
-private fun earToneOf(st: SlotDayState, states: List<SlotDayState>): DoneTone = when {
-    st.isDone -> doneToneOf(states, st)
-    st.isDue -> DoneTone(Color(0xFFFFD9A8), PaperColors.Ink, PaperColors.WarmText)
-    st.isOverdue -> DoneTone(Color(0xFFFFD3CB), PaperColors.OverdueText, PaperColors.OverdueText)
-    else -> DoneTone(PaperColors.Ears[states.indexOf(st) % PaperColors.Ears.size], PaperColors.Ink, PaperColors.Ink.copy(alpha = 0.86f))
-}
-
-/** 折叠耳右侧的状态短句 */
-private fun earSubOf(st: SlotDayState): String = when {
-    st.isDone -> "已服 ${TimeLogic.fmtTime(st.checkIn?.doneAt ?: 0L)}"
-    st.isOverdue -> "超时未打卡"
-    else -> "${TimeLogic.fmtMin(st.slot.startMin)} 待服"
-}
-
-/** 把相邻的同色折叠耳归成一组（组内负间距叠放，组间 24dp）。 */
-private fun groupEars(list: List<SlotDayState>, all: List<SlotDayState>, toneOf: (SlotDayState) -> DoneTone): List<EarGroup> {
-    val out = mutableListOf<EarGroup>()
-    val cur = mutableListOf<SlotDayState>()
-    var key: String? = null
-    for (st in list) {
-        val stub = toneOf(st)
-        val k = "${stub.bg.value}-${stub.fg.value}-${st.isDone}-${st.isDue}-${st.isOverdue}"
-        if (key != null && k != key) { out += EarGroup(toneOf(cur.first()), cur.toList()); cur.clear() }
-        cur += st; key = k
-    }
-    if (cur.isNotEmpty()) out += EarGroup(toneOf(cur.first()), cur.toList())
-    return out
-}
-
-/** 一组叠放的收起耳：每个 ear 是 Column 的独立子项，靠负间距（-24dp）逐张上叠，不露纸色缝隙。 */
-@Composable
-private fun EarStack(group: EarGroup, onPick: (SlotDayState) -> Unit) {
-    group.items.forEach { st ->
-        Box(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                .background(group.tone.bg)
-                .clickable { onPick(st) }
-                .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(st.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = group.tone.fg, modifier = Modifier.weight(1f))
-                if (st.isDone) {
-                    Icon(AppIcons.Check, null, tint = group.tone.sub, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                } else {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(group.tone.sub.copy(alpha = 0.6f)))
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(earSubOf(st), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = group.tone.sub)
-            }
-        }
-    }
-}
-
-/** 同色相邻的折叠耳叠放一组，组间留 24dp。 */
-private data class EarGroup(val tone: DoneTone, val items: List<SlotDayState>)
-
-@Composable
-private fun CollapsedEar(state: SlotDayState, bg: Color, fg: Color, sub: Color, done: Boolean, onClick: () -> Unit = {}) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(start = 20.dp, end = 20.dp, top = 11.dp, bottom = 40.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(state.slot.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg, modifier = Modifier.weight(1f))
-            if (done) {
-                Icon(AppIcons.Check, null, tint = sub, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("已服 ${TimeLogic.fmtTime(state.checkIn?.doneAt ?: 0L)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sub)
-            } else {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(fg.copy(alpha = 0.55f)))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (state.isOverdue) "超时未打卡" else "${TimeLogic.fmtMin(state.slot.startMin)} 待服",
-                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = sub
-                )
-            }
-        }
-    }
-}
-
-/** 全部时段都打完卡时的收尾卡。 */
-@Composable
-private fun CompletedAllCard(total: Int) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(PaperColors.Card)
-            .padding(22.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(AppIcons.Check, null, tint = PaperColors.Pine, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("今天 $total 顿都记好了", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Pine)
-        }
-    }
-}
-
-/**
- * 展开卡：当前正在打卡 / 下一个要打卡的时段。
- * 时段数量不限，卡片按「已打卡折叠 → 当前展开 → 未到时间折叠」的顺序在页内滚动。
- */
-@Composable
-private fun ExpandedCard(state: SlotDayState, data: AppData, nowMillis: Long, index: Int, total: Int) {
-    val context = LocalContext.current
-    val info = focusInfo(state)
-    val med = state.slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id } }
-    val isInjection = med?.kind == MedKind.INJECTION
-    val date = TimeLogic.today()
-    val rec = state.checkIn
-    var showDialog by remember(state.slot.id, state.isOverdue) { mutableStateOf(false) }
-    val needEvidence = data.strongBinding || state.isOverdue
-    val overdueLate = state.isOverdue
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .shadow(18.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x24945C1C), spotColor = Color(0x24945C1C))
-            .clip(RoundedCornerShape(24.dp))
-            .background(PaperColors.Card)
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)
-    ) {
-        Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(state.slot.name, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
-                Box(Modifier.clip(RoundedCornerShape(50)).background(info.bg).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                    Text(info.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = info.fg)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(if (isInjection) PaperColors.PineSoft else PaperColors.OrangeSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (isInjection) AppIcons.Drop else AppIcons.Pill,
-                        contentDescription = if (isInjection) "注射" else "药片",
-                        tint = if (isInjection) PaperColors.Pine else PaperColors.Orange,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        when {
-                            rec != null -> rec.medName.ifBlank { state.slot.name }
-                            med != null -> med.name
-                            else -> state.slot.name
-                        },
-                        fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink
-                    )
-                    Text(
-                        when {
-                            rec != null -> "已服 " + TimeLogic.fmtTime(rec.doneAt) + " · " + rec.medDose.ifBlank { "1 次" } + evidenceLabel(rec.evidenceKind)
-                            med != null -> med.dose.ifBlank { "按医嘱服用" } + (if (med.note.isNotBlank()) " · ${med.note}" else "")
-                            else -> "到点再选药 · 请在「药品」页绑定"
-                        },
-                        fontSize = 13.sp, color = PaperColors.Sub
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(AppIcons.History, null, tint = PaperColors.Sub, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    "服药时间 ${TimeLogic.fmtMin(state.slot.startMin)} – ${TimeLogic.fmtMin(state.slot.endMin)}",
-                    fontSize = 13.sp, color = PaperColors.Sub
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                when {
-                    state.isDue -> "今天第 $index 顿 · 共 $total 顿 · 还剩 ${fmtRemain(TimeLogic.endOf(date, state.slot))}"
-                    state.isOverdue -> "已超过结束时间 ${fmtElapsed(nowMillis - TimeLogic.endOf(date, state.slot))} · 共 $total 顿"
-                    else -> "还有 ${fmtRemain(TimeLogic.startOf(date, state.slot))} 到点 · 今天第 $index 顿 / 共 $total 顿"
-                },
-                fontSize = 12.sp, color = PaperColors.Sub
-            )
-            Spacer(Modifier.height(16.dp))
-
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (overdueLate) Color(0xFFB3261E) else PaperColors.Orange)
-                    .clickable {
-                        if (needEvidence) {
-                            showDialog = true
-                        } else {
-                            val record = MedRepository.checkIn(context, state.date, state.slot, med)
-                            afterChange(context)
-                            NotificationHelper.showDoneReceipt(context, record)
-                            android.widget.Toast.makeText(context, "已记录 · ${state.slot.name}", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (overdueLate) "超时补打卡 · 需拍照或语音" else if (needEvidence) "现在打卡 · 需拍照或语音" else "现在打卡",
-                        fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = 1.sp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier.size(26.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
+            itemsIndexed(states, key = { _, s -> s.slot.id }) { i, st ->
+                val isFocus = st === focus
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    // 左：时间轴列（时间 + 节点 + 竖线）
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(52.dp).padding(top = 10.dp, bottom = 10.dp)
                     ) {
-                        Icon(AppIcons.ArrowRight, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.height(11.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(AppIcons.Camera, null, tint = PaperColors.Sub, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (data.strongBinding) "强绑定已开启 · 打卡需拍照或语音确认"
-                    else if (overdueLate) "超时补打卡 · 请拍照或语音留个凭证"
-                    else "轻点即可打卡 · 可随时拍照/语音留凭证",
-                    fontSize = 12.sp, color = PaperColors.Sub
-                )
-            }
-            if (showDialog) {
-                CheckInConfirmDialog(
-                    slotName = state.slot.name,
-                    retainDays = data.evidenceDays,
-                    requireEvidence = needEvidence,
-                    late = state.isOverdue,
-                    onDone = { kind, file, note ->
-                        showDialog = false
-                        val record = MedRepository.checkIn(
-                            context, state.date, state.slot, med,
-                            note = note,
-                            evidenceKind = kind.name, evidenceFile = file
-                        )
-                        afterChange(context)
-                        NotificationHelper.showDoneReceipt(context, record)
-                        val how = when (kind) {
-                            EvidenceKind.PHOTO -> "拍照确认"
-                            EvidenceKind.VOICE -> "语音确认"
-                            else -> ""
-                        }
-                        android.widget.Toast.makeText(
-                            context,
-                            "已记录" + (if (record.late) "（补打卡）" else "") + (if (how.isNotEmpty()) " · $how" else ""),
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    },
-                    onDismiss = { showDialog = false }
-                )
-            }
-        }
-    }
-}
-
-/** 打卡后的统一刷新：通知、闹钟、小组件、内存数据一起更新。 */
-private fun afterChange(context: Context) {
-    NotificationHelper.refreshActiveNotifications(context)
-    AlarmScheduler.rescheduleAll(context)
-    if (TimeLogic.dueStates(MedRepository.load(context)).isNotEmpty()) {
-        AlarmScheduler.scheduleMinuteTick(context)
-    } else {
-        AlarmScheduler.cancelMinuteTick(context)
-    }
-    WidgetUpdater.updateAll(context)
-}
-
-// ===================== 时段编辑（卡片一键编辑：时间 + 药品） =====================
-
-/** 一个弹窗改完一个时段：名称、几点吃（开始/结束）、吃什么药。保存一次生效。 */
-@Composable
-private fun SlotEditDialog(
-    slot: DoseSlot,
-    medicines: List<Medicine>,
-    onSave: (String, Int, Int, String?) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var nameEdit by remember(slot.id) { mutableStateOf(slot.name) }
-    var startMin by remember(slot.id) { mutableStateOf(slot.startMin) }
-    var endMin by remember(slot.id) { mutableStateOf(slot.endMin) }
-    var medIdEdit by remember(slot.id) { mutableStateOf(slot.defaultMedId) }
-    val boundMed = medIdEdit?.let { id -> medicines.firstOrNull { it.id == id } }
-    var showMedPicker by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PaperColors.Card,
-        titleContentColor = PaperColors.Ink,
-        textContentColor = PaperColors.Sub,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text("编辑「${slot.name}」", fontWeight = FontWeight.ExtraBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = nameEdit,
-                    onValueChange = { nameEdit = it },
-                    label = { Text("时段名称（如：早餐药）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TimeButton("开始", startMin, Modifier.weight(1f)) { startMin = it }
-                    TimeButton("结束", endMin, Modifier.weight(1f)) { endMin = it }
-                }
-                OutlinedButton(onClick = { showMedPicker = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                    Text(
-                        "吃什么药：" + (boundMed?.name ?: "未选（到点再选）"),
-                        color = if (boundMed != null) PaperColors.Orange else PaperColors.Sub
-                    )
-                }
-                if (boundMed != null) {
-                    Text(
-                        "剂量：${boundMed.dose.ifBlank { "未填写（可到\"药品\"页补充）" }} · " +
-                            (if (boundMed.kind == MedKind.INJECTION) "注射" else "药片"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PaperColors.Sub
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onSave(nameEdit.trim().ifBlank { slot.name }, startMin, endMin, medIdEdit)
-                onDismiss()
-            }) { Text("保存", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = PaperColors.Sub) }
-        }
-    )
-
-    if (showMedPicker) {
-        AlertDialog(
-            onDismissRequest = { showMedPicker = false },
-            containerColor = PaperColors.Card,
-            titleContentColor = PaperColors.Ink,
-            textContentColor = PaperColors.Sub,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("给「${nameEdit.ifBlank { slot.name }}」选药品", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        showMedPicker = false
-                        medIdEdit = null
-                    }) { Text("不绑定（到点再选）", color = PaperColors.Sub) }
-                    medicines.forEach { med ->
-                        OutlinedButton(
-                            onClick = {
-                                showMedPicker = false
-                                medIdEdit = med.id
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text(med.name + if (med.dose.isNotBlank()) " · ${med.dose}" else "", color = PaperColors.Ink)
-                        }
-                    }
-                    if (medicines.isEmpty()) {
-                        Text("还没有药品，请先到「药品」页面添加。", color = PaperColors.Sub)
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { showMedPicker = false }) { Text("关闭", color = PaperColors.Sub) } }
-        )
-    }
-}
-
-// ===================== 药品 =====================
-
-@Composable
-private fun MedicinesTab(data: AppData) {
-    val context = LocalContext.current
-    var showAdd by remember { mutableStateOf(false) }
-    var pendingDeleteName by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<MedicineEditRequest?>(null) }
-    var editingSlot by remember { mutableStateOf<DoseSlot?>(null) }
-    var addingSlot by remember { mutableStateOf(false) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("时段与用药", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
-            }
-        }
-        item { Text("每天几点吃药/打针，在这里添加和编辑", fontSize = 13.sp, color = PaperColors.Sub) }
-
-        // 药品页只保留一种暖砂标签色，不再四色轮换，避免花哨；颜色语义留给首页和状态。
-        items(data.slots.size) { index ->
-            val slot = data.slots[index]
-            val earColor = Color(0xFFF3E7D6)
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = PaperColors.Card),
-                elevation = CardDefaults.cardElevation(0.dp)
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    // 彩色标签耳
-                    Box(Modifier.fillMaxWidth().background(earColor).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(slot.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFF3E6)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                TimeLogic.fmtMin(slot.startMin),
-                                fontSize = 14.sp,
-                                color = PaperColors.Ink,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            val medName = slot.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name } ?: "到点再选药"
-                            Text(medName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
-                            Text(
-                                TimeLogic.fmtMin(slot.startMin) + " – " + TimeLogic.fmtMin(slot.endMin),
-                                fontSize = 13.sp,
-                                color = PaperColors.Sub
-                            )
-                        }
-                        TextButton(onClick = { editingSlot = slot }) { Text("编辑", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-                    }
-                }
-            }
-        }
-        item {
-            OutlinedButton(
-                onClick = { addingSlot = true },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.5.dp, PaperColors.Orange.copy(alpha = 0.5f))
-            ) { Text("＋ 添加时段", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-        }
-
-        item {
-            Spacer(Modifier.height(8.dp))
-            Text("药品列表", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink)
-        }
-        item {
-            Button(
-                onClick = { showAdd = true },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)
-            ) { Text("＋ 添加药品", fontWeight = FontWeight.Bold) }
-        }
-        items(data.medicines, key = { it.id }) { med ->
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = PaperColors.Card),
-                elevation = CardDefaults.cardElevation(0.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(
-                            if (med.kind == MedKind.INJECTION) PaperColors.PineSoft else PaperColors.OrangeSoft
-                        ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (med.kind == MedKind.INJECTION) AppIcons.Drop else AppIcons.Pill,
-                            contentDescription = if (med.kind == MedKind.INJECTION) "注射" else "药片",
-                            tint = if (med.kind == MedKind.INJECTION) PaperColors.Pine else PaperColors.Orange,
-                            modifier = Modifier.size(23.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(med.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFF1E7D8)).padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(if (med.kind == MedKind.INJECTION) "注射" else "药片", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PaperColors.Sub)
-                            }
-                        }
-                        if (med.dose.isNotBlank()) Text(med.dose, fontSize = 13.sp, color = PaperColors.Sub)
-                        if (med.note.isNotBlank()) Text(med.note, fontSize = 13.sp, color = PaperColors.Sub)
-                    }
-                    TextButton(onClick = { editing = MedicineEditRequest(med) }) { Text("编辑", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-                    TextButton(onClick = { pendingDeleteName = med.name }) { Text("删除", color = Color(0xFFB3261E)) }
-                }
-            }
-        }
-        if (data.medicines.isEmpty()) {
-            item {
-                Text(
-                    "还没有药品。先添加药品，再在上方时段里选择每个时段吃哪种。",
-                    color = PaperColors.Sub
-                )
-            }
-        }
-    }
-
-    // 一步添加：点「添加药品」直接弹出表单（名称 / 药片或注射 / 剂量 / 备注），保存即完成
-    if (showAdd) {
-        MedicineDialog(
-            initial = null,
-            existing = data.medicines,
-            onDismiss = { showAdd = false },
-            onConfirm = { name, kind, dose, note ->
-                MedRepository.addMedicine(context, name, kind, dose, note)
-                showAdd = false
-                WidgetUpdater.updateAll(context)
-                android.widget.Toast.makeText(context, "已保存「$name」", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-    editing?.let { req ->
-        MedicineDialog(
-            initial = req.med,
-            onDismiss = { editing = null },
-            onConfirm = { name, kind, dose, note ->
-                MedRepository.updateMedicine(context, req.med.copy(name = name, kind = kind, dose = dose, note = note))
-                editing = null
-                WidgetUpdater.updateAll(context)
-            }
-        )
-    }
-    editingSlot?.let { slot ->
-        SlotEditDialog(
-            slot = slot,
-            medicines = data.medicines,
-            onSave = { name, startMin, endMin, medId ->
-                MedRepository.updateSlot(context, slot.copy(name = name, startMin = startMin, endMin = endMin, defaultMedId = medId))
-                afterChange(context)
-            },
-            onDismiss = { editingSlot = null }
-        )
-    }
-    if (addingSlot) {
-        SlotEditDialog(
-            slot = DoseSlot(id = "s_" + System.currentTimeMillis(), name = "新时段", startMin = 12 * 60, endMin = 14 * 60),
-            medicines = data.medicines,
-            onSave = { name, startMin, endMin, medId ->
-                MedRepository.addSlot(context, DoseSlot(id = "s_" + System.currentTimeMillis(), name = name, startMin = startMin, endMin = endMin, defaultMedId = medId))
-                afterChange(context)
-            },
-            onDismiss = { addingSlot = false }
-        )
-    }
-
-    pendingDeleteName?.let { name ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteName = null },
-            containerColor = PaperColors.Card,
-            titleContentColor = PaperColors.Ink,
-            textContentColor = PaperColors.Sub,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("删除药品？", fontWeight = FontWeight.ExtraBold) },
-            text = { Text("确定删除「$name」吗？\n历史打卡记录会保留。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    data.medicines.firstOrNull { it.name == name }?.let { MedRepository.deleteMedicine(context, it.id) }
-                    pendingDeleteName = null
-                }) { Text("删除", color = Color(0xFFB3261E), fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { pendingDeleteName = null }) { Text("取消", color = PaperColors.Sub) } }
-        )
-    }
-}
-
-private data class MedicineEditRequest(val med: com.medcheck.app.data.Medicine)
-
-/** 添加药品前先查重：输入名字后列出已有近似药品供直接选用，没有匹配才进自定义表单。 */
-@Composable
-private fun MedicineDialog(
-    initial: com.medcheck.app.data.Medicine?,
-    onDismiss: () -> Unit,
-    onConfirm: (String, MedKind, String, String) -> Unit,
-    existing: List<Medicine> = emptyList()
-) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var kind by remember { mutableStateOf(initial?.kind ?: MedKind.PILL) }
-    var dose by remember { mutableStateOf(initial?.dose ?: "") }
-    var note by remember { mutableStateOf(initial?.note ?: "") }
-
-    // 输入名字时提示是否已存在（只在添加时提醒，不阻断保存）
-    val dup = existing.firstOrNull { it.name.trim() == name.trim() && it.id != initial?.id }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = PaperColors.Card,
-        titleContentColor = PaperColors.Ink,
-        textContentColor = PaperColors.Sub,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text(if (initial == null) "添加药品" else "编辑药品", fontWeight = FontWeight.ExtraBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("名称（如：二甲双胍）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (dup != null) {
-                    Text(
-                        "已有同名药品「${dup.name}」" + (if (dup.dose.isNotBlank()) " · ${dup.dose}" else "") + "，仍可保存为新药品",
-                        fontSize = 12.sp, color = PaperColors.WarmText
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = kind == MedKind.PILL, onClick = { kind = MedKind.PILL }, label = { Text("药片") })
-                    FilterChip(selected = kind == MedKind.INJECTION, onClick = { kind = MedKind.INJECTION }, label = { Text("注射") })
-                }
-                OutlinedTextField(
-                    value = dose,
-                    onValueChange = { dose = it },
-                    label = { Text("剂量（如：1 片 / 10 单位）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注（可空）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { if (name.isNotBlank()) onConfirm(name.trim(), kind, dose.trim(), note.trim()) }) {
-                Text("保存", color = PaperColors.Orange, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = PaperColors.Sub) } }
-    )
-}
-
-// ===================== 历史 =====================
-
-@Composable
-private fun HistoryTab(data: AppData) {
-    val context = LocalContext.current
-    val records = data.records.sortedByDescending { it.doneAt }
-    var viewPhoto by remember { mutableStateOf<String?>(null) }
-    var playingVoice by remember { mutableStateOf<String?>(null) }
-    var player by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            player?.release()
-            player = null
-        }
-    }
-    fun playVoice(fileName: String) {
-        if (playingVoice == fileName) {
-            player?.release(); player = null; playingVoice = null
-            return
-        }
-        player?.release()
-        player = runCatching {
-            android.media.MediaPlayer().apply {
-                setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                setDataSource(EvidenceStore.file(context, fileName).absolutePath)
-                setOnCompletionListener {
-                    playingVoice = null
-                    it.release()
-                    player = null
-                }
-                prepare()
-                start()
-            }
-        }.getOrNull()
-        playingVoice = if (player != null) fileName else null
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item { Text("历史记录", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink) }
-        item {
-            Text(
-                "带照片/语音图标的记录可以点开回放，佐证仅保留 ${data.evidenceDays} 天，到期自动删除，打卡记录永久保留。",
-                fontSize = 13.sp, color = PaperColors.Sub
-            )
-        }
-        if (records.isEmpty()) {
-            item {
-                Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = PaperColors.Card), elevation = CardDefaults.cardElevation(0.dp)) {
-                    Text("还没有记录，今天记得按时打卡。", color = PaperColors.Sub, modifier = Modifier.padding(20.dp))
-                }
-            }
-        }
-        items(records, key = { it.id }) { r ->
-            val hasPhoto = r.evidenceKind == EvidenceKind.PHOTO.name && r.evidenceFile.isNotBlank() &&
-                EvidenceStore.file(context, r.evidenceFile).exists()
-            val hasVoice = r.evidenceKind == EvidenceKind.VOICE.name && r.evidenceFile.isNotBlank() &&
-                EvidenceStore.file(context, r.evidenceFile).exists()
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = PaperColors.Card),
-                elevation = CardDefaults.cardElevation(0.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (hasPhoto) {
-                        val bmp = remember(r.evidenceFile) {
-                            runCatching {
-                                android.graphics.BitmapFactory.decodeFile(
-                                    EvidenceStore.file(context, r.evidenceFile).absolutePath
-                                )
-                            }.getOrNull()
-                        }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "打卡照片",
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { viewPhoto = r.evidenceFile },
-                                contentScale = ContentScale.Crop
-                            )
-                            Spacer(Modifier.width(12.dp))
-                        }
-                    } else {
-                        Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (r.late) Color(0xFFFFE3E0) else PaperColors.PineSoft),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                if (r.medKind == MedKind.INJECTION) AppIcons.Drop else AppIcons.Pill,
-                                contentDescription = null,
-                                tint = if (r.late) Color(0xFFB3261E) else PaperColors.Pine,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "${r.slotName} · ${r.medName}",
-                            fontWeight = FontWeight.Bold, color = PaperColors.Ink, fontSize = 16.sp
+                            TimeLogic.fmtMin(st.slot.startMin),
+                            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                            color = if (st.isDone || st.isDue)
+
+                                PaperColors.Ink else Color(0xFF4F5366),
+                            maxLines = 1
                         )
-                        if (r.medDose.isNotBlank()) Text(r.medDose, fontSize = 13.sp, color = PaperColors.Sub)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (r.late) {
-                                Box(Modifier.clip(RoundedCornerShape(50)).background(PaperColors.Coral).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                                    Text("补打卡" + if (r.note.isNotBlank()) " · ${r.note}" else "", fontSize = 12.sp, color = PaperColors.Ink, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            if (hasVoice) {
-                                Text(
-                                    if (playingVoice == r.evidenceFile) "停止回放" else "回放录音",
-                                    fontSize = 13.sp, color = PaperColors.Orange, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(start = 6.dp).clickable { playVoice(r.evidenceFile) }
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        st.isDone -> Color(0xFFC7C3D9)
+                                        st.isOverdue -> Color(0xFFE8735A)
+                                        st.isDue -> Color(0xFF6A4CE8)
+                                        else -> Color(0xFFD4D3E2)
+                                    }
                                 )
-                            }
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier
+                                .width(2.dp)
+                                .fillMaxHeight()
+                                .background(if (i == states.lastIndex) Color.Transparent else Color(0xFFE2E0EE))
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f)) {
+                        val med = medOf(st)
+                        when {
+                            st.isDone -> DoneTimelineCard(
+                                st = st, mint = DoneMintTones[doneToneIndex(states, st)],
+                                isFocus = isFocus, evidenceDays = data.evidenceDays,
+                                onPhoto = { viewPhoto = it }
+                            )
+                            isToday && (st.isDue || st.isOverdue) && isFocus -> FocusActionCard(
+                                st = st, med = med, data = data, nowMillis = nowMillis,
+                                onPhotoAction = onPhotoAction, onNormalAction = onNormalAction
+                            )
+                            isToday && st.isDue -> DueNowCard(st, med) { directCheckIn(st) }
+                            isToday && st.isOverdue -> OverdueNowCard(st, med) { dialogSlot = st }
+                            !isToday && st.isOverdue -> MissedDayCard(st, med)
+                            else -> UpcomingTimelineCard(st, med, isFocus, isToday)
                         }
                     }
-                    Text(
-                        "${r.date}\n${TimeLogic.fmtTime(r.doneAt)}",
-                        fontSize = 12.sp, color = PaperColors.Sub, textAlign = TextAlign.End
-                    )
                 }
             }
+            // 今天全部打完卡的收尾卡
+            if (isToday && states.all { it.isDone }) {
+                item { CompletedAllCard(states.size) }
+            }
         }
+        item { Spacer(Modifier.height(6.dp)) }
     }
 
+    // 超时补打卡弹窗 / 拍照确认弹窗
+    dialogSlot?.let { st ->
+        CheckInConfirmDialog(
+            slotName = st.slot.name,
+            retainDays = data.evidenceDays,
+            late = st.isOverdue,
+            onDone = { kind, _, note ->
+                dialogSlot = null
+                val record = MedRepository.checkIn(
+                    context, st.date, st.slot, medOf(st),
+                    note = note,
+                    evidenceKind = if (kind == EvidenceKind.PHOTO) EvidenceKind.PHOTO.name else EvidenceKind.NONE.name,
+                    evidenceFile = ""
+                )
+                afterChange(context)
+                NotificationHelper.showDoneReceipt(context, record)
+                android.widget.Toast.makeText(
+                    context,
+                    "已记录 · ${st.slot.name}" + (if (record.late) "（补打卡）" else "") + " · 普通打卡",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            },
+            onDismiss = { dialogSlot = null },
+            onStartPhoto = { note ->
+                dialogSlot = null
+                photoLauncher.launch(st.slot, st.date, note, medOf(st)?.kind ?: MedKind.PILL)
+            }
+        )
+    }
+
+    // 查看大图（仅首页已打卡卡/前两天历史卡可点）
     viewPhoto?.let { fileName ->
         val bmp = remember(fileName) {
             runCatching {
                 android.graphics.BitmapFactory.decodeFile(EvidenceStore.file(context, fileName).absolutePath)
             }.getOrNull()
         }
-        AlertDialog(
-            onDismissRequest = { viewPhoto = null },
-            containerColor = PaperColors.Card,
-            titleContentColor = PaperColors.Ink,
-            shape = RoundedCornerShape(24.dp),
-            confirmButton = {
-                TextButton(onClick = { viewPhoto = null }) { Text("关闭", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-            },
-            title = { Text("当时的照片", fontWeight = FontWeight.ExtraBold) },
-            text = {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { viewPhoto = null }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .softCard(shape = RoundedCornerShape(28.dp), color = Color(0xFFFDFCFF), elevation = 16.dp)
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("当时的照片", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
                 if (bmp != null) {
-                    Image(
+                    androidx.compose.foundation.Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "打卡照片大图",
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)),
                         contentScale = ContentScale.FillWidth
                     )
                 } else {
-                    Text("照片已过期删除（保留 ${data.evidenceDays} 天）", color = PaperColors.Sub)
+                    Text("照片已过期删除（保留 ${data.evidenceDays} 天）", fontSize = 15.sp, color = PaperColors.Sub)
                 }
-            }
-        )
-    }
-}
-
-// ===================== 设置 =====================
-
-@Composable
-private fun SettingsTab(data: AppData) {
-    val context = LocalContext.current
-
-    var hasNotifPermission by remember { mutableStateOf(true) }
-    var familyToken by remember { mutableStateOf(data.familyPushToken) }
-    var familyMinutes by remember { mutableStateOf(data.familyUncheckinMinutes) }
-    var micPermTick by remember { mutableStateOf(0) }
-    var fsGranted by remember { mutableStateOf(false) }
-    var exactGranted by remember { mutableStateOf(true) }
-    var miuiOk by remember { mutableStateOf(false) }
-    DisposableEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
-                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                } else true
-                fsGranted = checkFullScreenGranted(context)
-                exactGranted = checkExactAlarmGranted(context)
-                miuiOk = miuiSpecialPermissionsGranted(context)
-            }
-        }
-        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
-        lifecycle?.addObserver(obs)
-        onDispose { lifecycle?.removeObserver(obs) }
-    }
-    LaunchedEffect(Unit) {
-        hasNotifPermission = if (Build.VERSION.SDK_INT >= 33) {
-            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        } else true
-        fsGranted = checkFullScreenGranted(context)
-        exactGranted = checkExactAlarmGranted(context)
-        miuiOk = miuiSpecialPermissionsGranted(context)
-    }
-    val lockScreenUsable = data.fullScreenCheckIn && fsGranted && exactGranted
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item { Text("权限与提醒设置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = PaperColors.Ink) }
-
-        // ===== 权限体检卡 =====
-        item {
-            val okColor = PaperColors.Pine
-            val badColor = Color(0xFFB3261E)
-            val isMiui = remember {
-                Build.MANUFACTURER.contains("xiaomi", ignoreCase = true) ||
-                    Build.MANUFACTURER.contains("redmi", ignoreCase = true)
-            }
-            SettingCard(title = "权限体检", done = lockScreenUsable && miuiOk, earColor = PaperColors.Mint) {
-                if (lockScreenUsable) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(AppIcons.Check, null, tint = okColor, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("一切就绪：到点时会亮屏并直接弹出全屏打卡界面", color = okColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-                } else {
-                    Text(
-                        "锁屏全屏打卡目前还" + if (!data.fullScreenCheckIn) "被开关关闭了" else "用不了",
-                        color = badColor, fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "按下面列表把没打勾的权限补上，回到本页会自动刷新状态。",
-                        fontSize = 13.sp, color = PaperColors.Sub
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                PermissionRow("通知权限", hasNotifPermission, "Android 13+ 必需，否则到点没有任何通知")
-                PermissionRow("锁屏全屏弹出（闹钟和提醒·全屏）", fsGranted, "锁屏时直接弹出打卡界面的关键权限")
-                PermissionRow("准点提醒（闹钟和提醒·闹钟）", exactGranted, "没有它提醒可能晚几分钟到几十分钟")
-                PermissionRow(
-                    if (isMiui) "MIUI 锁屏显示/后台弹出/悬浮窗/自启动" else "锁屏显示/后台弹出（非小米已默认放行）",
-                    miuiOk,
-                    if (isMiui) "小米手机必须，否则锁屏什么都弹不出来" else "部分手机也需要在应用详情里放行"
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!fsGranted) {
-                        SmallAction("开全屏弹出") { openFullScreenSettings(context) }
-                    }
-                    if (!exactGranted) {
-                        SmallAction("开准点提醒") { openExactAlarmSettings(context) }
-                    }
-                    if (!miuiOk) {
-                        SmallAction("开 MIUI 权限") { openAppDetailsSettings(context) }
-                    }
-                    if (!hasNotifPermission && Build.VERSION.SDK_INT >= 33) {
-                        SmallAction("开通知权限") {
-                            (context as? ComponentActivity)?.requestPermissions(
-                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1
-                            )
-                        }
-                    }
-                }
-                if (isMiui && !miuiOk) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "小米手机请点\"开 MIUI 权限\"，在应用详情里把这三项都设为\"允许\"：\n1. 锁屏显示\n2. 后台弹出界面\n3. 显示悬浮窗\n\n再把\"省电策略\"选\"无限制\"、打开\"自启动\"。",
-                        fontSize = 13.sp, color = PaperColors.Sub
-                    )
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SwitchSetting(
-                    title = "过了时段仍持续提醒",
-                    desc = "到时间后还没打卡就一直显示通知，直到打卡",
-                    checked = data.keepReminderAfterWindow,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(keepReminderAfterWindow = v) }
-                        afterChange(context)
-                    }
-                )
-                SwitchSetting(
-                    title = "震动提醒",
-                    desc = "到点时震动一下",
-                    checked = data.vibrate,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(vibrate = v) }
-                        NotificationHelper.ensureChannels(context)
-                    }
-                )
-                SwitchSetting(
-                    title = "响铃",
-                    desc = "默认关闭，开启后到点会有声音",
-                    checked = data.sound,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(sound = v) }
-                        NotificationHelper.ensureChannels(context)
-                    }
-                )
-                SwitchSetting(
-                    title = "锁屏全屏打卡",
-                    desc = "锁屏时到点直接弹出打卡界面，不解锁就能点",
-                    checked = data.fullScreenCheckIn,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(fullScreenCheckIn = v) }
-                        afterChange(context)
-                    }
-                )
-                SwitchSetting(
-                    title = "语音播报",
-                    desc = "到点时用语音报一次\"该吃药了/该打针了\"，每个时段每天只报一次",
-                    checked = data.voiceAnnouncement,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(voiceAnnouncement = v) }
-                    }
-                )
-                if (data.voiceAnnouncement) {
-                    Text("播报音色：", fontSize = 13.sp, color = PaperColors.Sub)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        listOf("female" to "女声", "male" to "男声").forEach { (g, label) ->
-                            val selected = data.voiceGender == g
-                            TextButton(onClick = {
-                                MedRepository.updateSettings(context) { it.copy(voiceGender = g) }
-                            }) {
-                                Text(
-                                    label,
-                                    color = if (selected) PaperColors.Orange else PaperColors.Sub,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("（取决于手机自带的语音引擎，若引擎无男声会用默认声）", fontSize = 12.sp, color = PaperColors.Sub)
-                    }
-                    var voiceDraft by remember(data.voiceCustomText) { mutableStateOf(data.voiceCustomText) }
-                    // 进入设置页时显示上次试听结果，避免「点了没反应」
-                    var voiceMsg by remember {
-                        mutableStateOf(if (VoiceAnnouncer.lastMessage.isNotEmpty()) VoiceAnnouncer.lastMessage else "")
-                    }
-                    var voiceOk by remember { mutableStateOf(VoiceAnnouncer.lastOk) }
-                    val savedText = data.voiceCustomText
-                    Text("自定义播报词（留空用默认）：", fontSize = 13.sp, color = PaperColors.Sub)
-                    OutlinedTextField(
-                        value = voiceDraft,
-                        onValueChange = { voiceDraft = it; if (voiceMsg.isNotEmpty()) voiceMsg = "" },
-                        placeholder = { Text("例：{时段}时间到了，记得吃{药}") },
-                        supportingText = { Text("可用 {时段} 代替时段名（如早餐药），{药} 代替药品名") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val trimmed = voiceDraft.trim()
-                            val wasDemo = VoiceAnnouncer.lastMessage.startsWith("正在试听")
-                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = trimmed) }
-                            if (wasDemo) { VoiceAnnouncer.lastMessage = ""; voiceMsg = "" }
-                            voiceOk = true
-                            voiceMsg = if (trimmed.isEmpty()) "已保存：恢复默认播报词" else "已保存播报词，到点就按这句播报"
-                        }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)) { Text("保存播报词", fontWeight = FontWeight.Bold) }
-                        OutlinedButton(onClick = {
-                            val trimmed = voiceDraft.trim()
-                            MedRepository.updateSettings(context) { it.copy(voiceCustomText = trimmed) }
-                            VoicePlayer.stop(); VoiceAnnouncer.stop()
-                            val say = VoiceAnnouncer.previewText(MedRepository.load(context), trimmed)
-                            voiceOk = true
-                            voiceMsg = "正在准备试听：$say"
-                            VoiceAnnouncer.speak(context, data.voiceGender, say) { ok, reason ->
-                                // 播报词本身作为最新数据保存（草稿尚未改动时也一并保存）
-                                voiceOk = ok
-                                voiceMsg = if (ok) "正在试听：$say" else reason
-                            }
-                        }, shape = RoundedCornerShape(14.dp)) { Text("试听", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-                    }
-                    // 保存/试听反馈：成功用松绿，失败用深红，老人一眼能看清
-                    if (voiceMsg.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(voiceMsg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (voiceOk) PaperColors.Pine else Color(0xFFB3261E))
-                    } else if (voiceDraft.trim() != savedText.trim()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("修改还没保存，点「保存播报词」后到点才会生效", fontSize = 12.sp, color = PaperColors.WarmText)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    // ===== 自定义录音播报 =====
-                    var recState by remember { mutableStateOf("idle") }
-                    var recSecs by remember { mutableStateOf(0) }
-                    var recErr by remember { mutableStateOf("") }
-                    var recMsg by remember { mutableStateOf("") }
-                    var audioRecorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
-                    var recFile by remember { mutableStateOf<String?>(null) }
-                    val hasMicPerm = micPermTick >= 0 && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    val requestMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { micPermTick++ }
-                    androidx.compose.runtime.DisposableEffect(Unit) {
-                        onDispose {
-                            runCatching { audioRecorder?.stop() }
-                            runCatching { audioRecorder?.release() }
-                        }
-                    }
-                    LaunchedEffect(recState) {
-                        if (recState == "rec") {
-                            recSecs = 0
-                            while (recState == "rec") { kotlinx.coroutines.delay(1000); recSecs++ }
-                        }
-                    }
-                    fun startAnnRec() {
-                        val name = EvidenceStore.newFileName("m4a")
-                        try {
-                            val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(context) else @Suppress("DEPRECATION") android.media.MediaRecorder()
-                            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
-                            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
-                            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
-                            r.setAudioSamplingRate(44100)
-                            r.setAudioEncodingBitRate(96000)
-                            r.setOutputFile(VoiceAudioStore.file(context, name).absolutePath)
-                            r.prepare(); r.start()
-                            audioRecorder = r; recFile = name
-                            recState = "rec"; recErr = ""; recMsg = ""
-                        } catch (e: Exception) {
-                            recState = "err"; recErr = "录音启动失败：${e.message ?: "未知错误"}"
-                        }
-                    }
-                    fun stopAnnRec(save: Boolean) {
-                        val f = recFile
-                        recFile = null
-                        val ok = try { audioRecorder?.stop(); true } catch (e: Exception) { false }
-                        runCatching { audioRecorder?.release() }
-                        audioRecorder = null
-                        recState = "idle"
-                        if (save && ok && f != null && recSecs >= 1 && VoiceAudioStore.exists(context, f)) {
-                            VoiceAudioStore.delete(context, data.voiceCustomAudio)
-                            MedRepository.updateSettings(context) { it.copy(voiceCustomAudio = f) }
-                            recMsg = "录音已保存：到点会优先播放这段录音"
-                        } else {
-                            if (f != null) VoiceAudioStore.delete(context, f)
-                            if (save) { recState = "err"; recErr = "录音太短，请再说一遍再点完成" }
-                        }
-                    }
-                    Text("自定义录音播报（可选）：", fontSize = 13.sp, color = PaperColors.Sub)
-                    if (!hasMicPerm) {
-                        OutlinedButton(onClick = { requestMic.launch(android.Manifest.permission.RECORD_AUDIO) }, shape = RoundedCornerShape(14.dp)) {
-                            Text("录音需要麦克风权限，点此授权", color = PaperColors.Orange, fontWeight = FontWeight.Bold)
-                        }
-                    } else if (recState == "rec") {
-                        Button(onClick = { stopAnnRec(save = true) }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB3261E), contentColor = Color.White)) {
-                            Text("录音中 ${recSecs}秒… 点这里完成")
-                        }
-                        TextButton(onClick = { stopAnnRec(save = false) }) { Text("取消", color = PaperColors.Sub) }
-                    } else {
-                        val hasCustom = VoiceAudioStore.exists(context, data.voiceCustomAudio)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button(onClick = { startAnnRec() }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)) {
-                                Text(if (hasCustom) "重新录一段" else "录一段播报", fontWeight = FontWeight.Bold)
-                            }
-                            if (hasCustom) {
-                                OutlinedButton(onClick = {
-                                    VoiceAnnouncer.stop()
-                                    VoicePlayer.playOnce(context, data.voiceCustomAudio) { ok, reason ->
-                                        recMsg = if (ok) "正在试听录音…" else reason
-                                    }
-                                }, shape = RoundedCornerShape(14.dp)) { Text("试听录音", color = PaperColors.Orange) }
-                                TextButton(onClick = {
-                                    VoicePlayer.stop()
-                                    VoiceAudioStore.delete(context, data.voiceCustomAudio)
-                                    MedRepository.updateSettings(context) { it.copy(voiceCustomAudio = "") }
-                                    recMsg = "已清除录音，改用上面的合成语音"
-                                }) { Text("清除", color = PaperColors.Sub) }
-                            }
-                        }
-                        if (recMsg.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(recMsg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PaperColors.Pine)
-                        }
-                        Text(
-                            if (hasCustom) "已设置录音播报：到点时优先播放您录的这段语音，不再用合成声音。"
-                            else "录一段真人语音（如\"妈妈，该吃药啦\"），到点会优先播放录音；没录则用上面的合成语音。",
-                            fontSize = 13.sp, color = PaperColors.Sub
-                        )
-                    }
-                    if (recState == "err") Text(recErr, color = Color(0xFFB3261E), fontSize = 13.sp)
-                }
-                SwitchSetting(
-                    title = "强绑定打卡（拍照或语音确认）",
-                    desc = "开启后打卡必须先拍照或说一句，确认真的吃药，防止吃完忘打卡或忘记吃没吃",
-                    checked = data.strongBinding,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(strongBinding = v) }
-                    }
-                )
-                if (data.strongBinding) {
-                    Text("佐证照片/录音保留：", fontSize = 13.sp, color = PaperColors.Sub)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        listOf(1, 3, 7).forEach { days ->
-                            val selected = data.evidenceDays == days
-                            TextButton(onClick = {
-                                MedRepository.updateSettings(context) { it.copy(evidenceDays = days) }
-                            }) {
-                                Text(
-                                    if (days == 1) "1 天" else if (days == 3) "3 天" else "7 天",
-                                    color = if (selected) PaperColors.Orange else PaperColors.Sub,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("（到期自动删除，打卡记录永久保留）", fontSize = 12.sp, color = PaperColors.Sub)
-                    }
-                }
-            }
-        }
-
-        item { Text("桌面小组件", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PaperColors.Ink) }
-        item {
-            SettingCard(title = "添加到桌面", done = false, earColor = PaperColors.Apricot) {
-                Text(
-                    "把打卡小组件放到桌面，不用打开 App 就能看到今天的吃药/打针进度，点击即可打卡。\n\n方法：长按桌面空白处 → 添加小组件 → 找到\"药记\"。",
-                    fontSize = 13.sp, color = PaperColors.Sub
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = { pinWidget(context) }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)) {
-                    Text("一键添加到桌面", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        item { Text("应用更新", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PaperColors.Ink) }
-        item {
-            val ctx = LocalContext.current
-            var updateStatus by remember { mutableStateOf("当前版本 v" + SelfUpdater.currentVersionName(ctx)) }
-            var updating by remember { mutableStateOf(false) }
-            var dlProgress by remember { mutableStateOf<Float?>(null) }
-            val scope = rememberCoroutineScope()
-            SettingCard(title = "自动更新", done = false, earColor = PaperColors.Lilac) {
-                Text(
-                    "新版本会自动检查，点按钮即可下载并安装，不用再找下载链接。下载时实时显示进度和速度。首次安装需在系统设置里允许\"药记\"安装应用（只弹一次）。",
-                    fontSize = 13.sp, color = PaperColors.Sub
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        updating = true
-                        scope.launch {
-                            SelfUpdater.checkAndInstall(ctx, { msg ->
-                                updateStatus = msg
-                                if (msg.contains("✓") || msg.contains("失败") || msg.contains("安装")) updating = false
-                            }) { p ->
-                                dlProgress = p.percent / 100f
-                            }
-                            dlProgress = null
-                        }
-                    },
-                    enabled = !updating,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)
-                ) { Text(if (updating) "请稍候…" else "检查并安装更新", fontWeight = FontWeight.Bold) }
-                Spacer(Modifier.height(6.dp))
-                dlProgress?.let { p ->
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { p },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = PaperColors.Orange
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-                Text(updateStatus, fontSize = 13.sp, color = PaperColors.Sub)
-            }
-        }
-
-        item { Text("家人提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PaperColors.Ink) }
-        item {
-            SettingCard(title = "到点未打卡自动提醒家人", done = data.familyPushEnabled && data.familyPushToken.isNotBlank(), earColor = PaperColors.Coral) {
-                SwitchSetting(
-                    title = "开启家人提醒",
-                    desc = "到点后超过设定时间仍未打卡，自动在家人微信收到提醒",
-                    checked = data.familyPushEnabled,
-                    onChange = { v ->
-                        MedRepository.updateSettings(context) { it.copy(familyPushEnabled = v) }
-                        afterChange(context)
-                    }
-                )
-                OutlinedTextField(
-                    value = familyToken,
-                    onValueChange = { familyToken = it },
-                    label = { Text("PushPlus 令牌") },
-                    placeholder = { Text("粘贴你的 token") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = { saveFamilySettings(context, familyToken, familyMinutes); afterChange(context) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)
-                ) { Text("保存令牌设置", fontWeight = FontWeight.Bold) }
-                Text(
-                    "说明：先微信关注\"PushPlus 推送加\"公众号，进入\"一对一推送\"复制你的 token 填到上面。",
-                    fontSize = 13.sp, color = PaperColors.Sub
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("到点后多少分钟没打卡就提醒：", fontSize = 13.sp, color = PaperColors.Sub)
-                    Spacer(Modifier.width(8.dp))
-                    Text("${familyMinutes}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        if (familyMinutes > 5) { familyMinutes -= 5; saveFamilySettings(context, familyToken, familyMinutes); afterChange(context) }
-                    }) { Text("－", color = PaperColors.Orange, fontSize = 20.sp) }
-                    TextButton(onClick = {
-                        if (familyMinutes < 120) { familyMinutes += 5; saveFamilySettings(context, familyToken, familyMinutes); afterChange(context) }
-                    }) { Text("＋", color = PaperColors.Orange, fontSize = 20.sp) }
-                }
-            }
-        }
-
-        item {
-            OutlinedButton(
-                onClick = {
-                    NotificationHelper.ensureChannels(context)
-                    val rec = CheckIn(
-                        id = "test",
-                        date = TimeLogic.dateStr(TimeLogic.today()),
-                        slotId = "test",
-                        slotName = "测试通知",
-                        medId = null,
-                        medName = "测试药品",
-                        medDose = "1 片",
-                        medKind = MedKind.PILL,
-                        doneAt = System.currentTimeMillis()
-                    )
-                    NotificationHelper.showDoneReceipt(context, rec)
-                },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) { Text("发一条测试通知", color = PaperColors.Orange, fontWeight = FontWeight.Bold) }
-        }
-
-        item { Spacer(Modifier.height(24.dp)) }
-    }
-}
-
-/** 暖纸风格设置卡：顶部彩色标签耳 + 纸白卡身 */
-@Composable
-private fun SettingCard(title: String, done: Boolean, earColor: Color, content: @Composable () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = PaperColors.Card),
-        elevation = CardDefaults.cardElevation(0.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().background(earColor).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
-                    if (done) {
-                        Spacer(Modifier.width(6.dp))
-                        Icon(AppIcons.Check, null, tint = PaperColors.Pine, modifier = Modifier.size(14.dp))
-                    }
-                }
-            }
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                content()
+                Spacer(Modifier.height(14.dp))
+                FilledPillButton("关闭", { viewPhoto = null }, Modifier.fillMaxWidth(), bg = Color(0xFFF4F3F9), fg = PaperColors.Ink, height = 48.dp, fontSize = 17)
             }
         }
     }
 }
 
-@Composable
-private fun SwitchSetting(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PaperColors.Card).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = PaperColors.Ink)
-            Text(desc, fontSize = 13.sp, color = PaperColors.Sub)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = androidx.compose.material3.SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = PaperColors.Orange,
-                uncheckedThumbColor = Color(0xFFB7A593),
-                uncheckedTrackColor = Color(0xFFEFE3D2)
-            )
-        )
-    }
-}
+/** 某一天的启用时段状态（用于日历小圆点）。 */
+private fun statesOnDay(data: AppData, d: String): List<SlotDayState> =
+    TimeLogic.statesOn(data, d, 24 * 60 - 1)
 
 /**
- * 时间选择：iOS 风格上下滚动的滚轮（24 小时制）。
- * 小时 0–23、分钟 00/10/20/30/40/50（十分钟一档），滚动停在哪就选哪个，不用记常用时间。
+ * 焦点行动卡（v2.85 参考稿核心）：
+ *  - 浅柠檬黄大圆角卡（超时用浅珊瑚底），柔投影；
+ *  - 顶部左侧：小胶囊徽标（时钟/太阳图标 + 「HH:MM 当前打卡」或「已超时 X」）；右侧 3D 药片插画；
+ *  - 药品名 / 时段名 28sp 加粗 + 剂量·备注；
+ *  - 底部双按钮：深墨蓝主按钮「拍照打卡」占约 2/3 宽（weight 2），白底描边「普通打卡」占 1/3（weight 1）；副文小字在按钮下。
  */
 @Composable
-private fun TimeButton(label: String, minOfDay: Int, modifier: Modifier = Modifier, onPicked: (Int) -> Unit) {
-    var showSheet by remember { mutableStateOf(false) }
-    OutlinedButton(modifier = modifier, onClick = { showSheet = true }, shape = RoundedCornerShape(14.dp)) {
-        Text("${label} " + TimeLogic.fmtMin(minOfDay), color = PaperColors.Ink)
-    }
-    if (showSheet) {
-        AlertDialog(
-            onDismissRequest = { showSheet = false },
-            containerColor = PaperColors.Card,
-            titleContentColor = PaperColors.Ink,
-            textContentColor = PaperColors.Sub,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("选${label}时间", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                TimeWheelPicker(
-                    initialMin = minOfDay,
-                    onChanged = { onPicked(it) }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showSheet = false }) {
-                    Text("完成", color = PaperColors.Orange, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSheet = false }) { Text("取消", color = PaperColors.Sub) }
-            }
-        )
-    }
-}
+private fun FocusActionCard(
+    st: SlotDayState,
+    med: Medicine?,
+    data: AppData,
+    nowMillis: Long,
+    onPhotoAction: (SlotDayState) -> Unit,
+    onNormalAction: (SlotDayState) -> Unit
+) {
+    val overdue = st.isOverdue
+    val isInjection = med?.kind == MedKind.INJECTION
+    val bgTop = if (overdue) Color(0xFFFFD9CC) else Color(0xFFFFEE9E)
+    val bgBottom = if (overdue) Color(0xFFFFCDBF) else Color(0xFFFFE47C)
+    val chipBg = if (overdue) Color(0xFFFFC4B4) else Color(0xFFFCE18B)
+    val chipFg = if (overdue) Color(0xFF9A2E1C) else Color(0xFF3B2C05)
 
-/** 上下滚动的双列时间滚轮：左边小时（00–23），右边分钟（00/10/…/50）。 */
-@Composable
-private fun TimeWheelPicker(initialMin: Int, onChanged: (Int) -> Unit) {
-    val hours = remember { (0..23).toList() }
-    val minutes = remember { listOf(0, 10, 20, 30, 40, 50) }
-    // 分钟取最近的十分钟档
-    val initMinuteIdx = remember(initialMin) {
-        val m = initialMin % 60
-        minutes.indices.minByOrNull { kotlin.math.abs(minutes[it] - m) } ?: 0
+    val title = med?.name ?: st.slot.name
+    val doseLine: String = when {
+        med != null -> buildString {
+            append(med.dose.ifBlank { if (isInjection) "按医嘱注射" else "按医嘱服用" })
+            if (med.note.isNotBlank()) append(" · ${med.note}")
+            if (med.name != st.slot.name) append(" · ${st.slot.name}")
+        }
+        else -> "到点再选药 · ${st.slot.name}"
     }
-    val hourState = rememberLazyListState(initialFirstVisibleItemIndex = initialMin / 60)
-    val minuteState = rememberLazyListState(initialFirstVisibleItemIndex = initMinuteIdx)
-    var hour by remember { mutableStateOf(initialMin / 60) }
-    var minuteIdx by remember { mutableStateOf(initMinuteIdx) }
+    val timeRange = TimeLogic.fmtMin(st.slot.startMin) + " – " + TimeLogic.fmtMin(st.slot.endMin)
 
-    // 滚轮停稳后回调（snap 到中间那一行）
-    LaunchedEffect(hourState) {
-        snapshotFlow { hourState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collect { scrolling ->
-                if (!scrolling) {
-                    val h = hourState.firstVisibleItemIndex.coerceIn(0, 23)
-                    if (h != hour) { hour = h; onChanged(h * 60 + minutes[minuteIdx]) }
-                }
-            }
-    }
-    LaunchedEffect(minuteState) {
-        snapshotFlow { minuteState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collect { scrolling ->
-                if (!scrolling) {
-                    val i = minuteState.firstVisibleItemIndex.coerceIn(0, minutes.lastIndex)
-                    if (i != minuteIdx) { minuteIdx = i; onChanged(hour * 60 + minutes[i]) }
-                }
-            }
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth().height(212.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .shadow(16.dp, RoundedCornerShape(28.dp), clip = false, ambientColor = if (overdue) Color(0x33D5674E) else Color(0x2EEFCB47), spotColor = if (overdue) Color(0x33D5674E) else Color(0x30EFCB47))
+            .clip(RoundedCornerShape(28.dp))
+            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+            .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
     ) {
-        WheelColumn(
-            items = hours.map { "%02d".format(it) },
-            state = hourState,
-            modifier = Modifier.weight(1f)
-        )
-        Text(":", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
-        WheelColumn(
-            items = minutes.map { "%02d".format(it) },
-            state = minuteState,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
+        Column {
+            // 顶部行：状态小胶囊 + 3D 药品插画
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Row(
+                    Modifier
+                        .padding(top = 4.dp)
+                        .clip(PillShape)
+                        .background(chipBg)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        if (overdue) AppIcons.History else AppIcons.Sun,
+                        null, tint = chipFg, modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = buildString {
+                            append(st.slot.name)
+                            append(" ")
+                            if (overdue) {
+                                append(TimeLogic.fmtMin(st.slot.startMin))
+                                append(" 超时未打卡")
+                            } else {
+                                append(TimeLogic.fmtMin(st.slot.startMin))
+                                append(" 当前打卡")
+                            }
+                        },
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold, color = chipFg, maxLines = 1
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                PillsIllustration(injection = isInjection, size = 86.dp)
+            }
+            Spacer(Modifier.height(4.dp))
+            // 药品名（如果绑定药与时段名不同，先显示药名，时段名已在胶囊中）
+            Text(
+                title,
+                fontSize = 29.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                doseLine,
+                fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Color(0xFF2B2A3C),
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    timeRange,
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF2B2A3C),
+                    modifier = Modifier
+                        .clip(PillShape)
+                        .background(if (overdue) Color(0x55FFE3D8) else Color(0x66FFF3B8))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (overdue) "已超时 ${fmtElapsed(nowMillis - TimeLogic.endOf(TimeLogic.today(), st.slot))}，补上记录今天就完整了"
+                    else "还剩 ${fmtRemain(TimeLogic.endOf(TimeLogic.today(), st.slot))} 结束",
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF4A3B0C)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
 
-/** 单列滚轮：固定行高 44dp，上下留白 2 行，中间高亮选中行。 */
-@Composable
-private fun WheelColumn(items: List<String>, state: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier) {
-    val itemHeight = 44.dp
-    val visibleRows = 5
-    Box(modifier = modifier.height(itemHeight * visibleRows)) {
-        // 选中行的高亮底
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .height(itemHeight)
-                .clip(RoundedCornerShape(12.dp))
-                .background(PaperColors.OrangeSoft)
-        )
-        LazyColumn(
-            state = state,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = itemHeight * 2),
-            flingBehavior = rememberSnapFlingBehavior(lazyListState = state)
-        ) {
-            items(items.size) { i ->
-                val selected = state.firstVisibleItemIndex == i
+            // 双按钮：主（深墨蓝，weight 2）/ 次（描边白底，weight 1）
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // —— 主按钮：拍照打卡 ——
                 Box(
-                    Modifier.fillMaxWidth().height(itemHeight),
+                    Modifier
+                        .weight(2f)
+                        .height(74.dp)
+                        .clip(PillShape)
+                        .background(PaperColors.Action)
+                        .clickable(role = Role.Button) { onPhotoAction(st) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        items[i],
-                        fontSize = if (selected) 26.sp else 20.sp,
-                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                        color = if (selected) PaperColors.Ink else PaperColors.Sub.copy(alpha = 0.65f)
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(AppIcons.CameraFill, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(if (overdue) "拍照补打卡" else "拍照打卡", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            if (overdue) "补打卡留张照片 · 可选" else "可选 · 留存照片方便核对",
+                            fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.86f), maxLines = 1
+                        )
+                    }
+                }
+                // —— 次按钮：普通打卡 ——
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(74.dp)
+                        .clip(PillShape)
+                        .background(Color.White.copy(alpha = 0.72f))
+                        .border(1.5.dp, PaperColors.Action, PillShape)
+                        .clickable(role = Role.Button) { onNormalAction(st) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (overdue) "普通补打卡" else "普通打卡", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink, maxLines = 1)
+                        Spacer(Modifier.height(3.dp))
+                        Text("仅记录时间", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF4E4E5E), maxLines = 1)
+                    }
                 }
             }
+            Spacer(Modifier.height(9.dp))
+            Text(
+                "照片可选留存 ${data.evidenceDays} 天，不拍照也能直接打卡",
+                fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF5B4B1E),
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+            )
         }
     }
-}
-
-/** 暖纸风小行动按钮 */
-@Composable
-private fun SmallAction(label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = PaperColors.Orange, contentColor = Color.White)
-    ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-}
-
-/** 保存家人提醒的令牌与容忍分钟数 */
-private fun saveFamilySettings(context: Context, token: String, minutes: Int) {
-    MedRepository.updateSettings(context) {
-        it.copy(familyPushToken = token, familyUncheckinMinutes = minutes)
-    }
-}
-
-/** 佐证方式的短标签（历史/打卡记录上显示） */
-private fun evidenceLabel(kind: String): String = when (kind) {
-    EvidenceKind.PHOTO.name -> " · 已拍照"
-    EvidenceKind.VOICE.name -> " · 已语音"
-    else -> ""
-}
-
-/** 一键把小组件固定到桌面 */
-private fun pinWidget(context: Context) {
-    val app = context.applicationContext
-    val mgr = AppWidgetManager.getInstance(app)
-    val cn = ComponentName(app, MedWidgetReceiver::class.java)
-    if (Build.VERSION.SDK_INT >= 26) {
-        mgr.requestPinAppWidget(cn, null, null)
-    } else {
-        val intent = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        app.startActivity(intent)
-    }
-}
-
-/** Android 14+ 是否已授予"闹钟和提醒"（全屏弹出）权限 */
-private fun checkFullScreenGranted(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= 33) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        return nm.canUseFullScreenIntent()
-    }
-    return true
 }
 
 /**
- * MIUI 特殊权限（锁屏显示/后台弹出界面/显示悬浮窗/自启动）是否已放行。
+ * 3D 药片 / 针筒插画（矢量渐变绘制的 3D 胶囊，含黄色高光与投影）。
+ * 不依赖位图资源，用于首页焦点卡右上角。
  */
-private fun miuiSpecialPermissionsGranted(context: Context): Boolean {
-    val isMiui = Build.MANUFACTURER.contains("xiaomi", true) || Build.MANUFACTURER.contains("redmi", true)
-    if (!isMiui) return true
-    return runCatching {
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
-        val uid = android.os.Process.myUid()
-        val pkg = context.packageName
-        val cls = android.app.AppOpsManager::class.java
-        fun opAllowed(code: Int): Boolean {
-            val m = cls.getMethod("checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
-            val mode = m.invoke(appOps, code, uid, pkg) as Int
-            return mode == android.app.AppOpsManager.MODE_ALLOWED || mode == android.app.AppOpsManager.MODE_DEFAULT
-        }
-        val lockScreen = runCatching { opAllowed(10020) }.getOrDefault(true)
-        val backgroundStart = runCatching { opAllowed(10021) }.getOrDefault(true)
-        val overlay = if (Build.VERSION.SDK_INT >= 23) Settings.canDrawOverlays(context) else true
-        listOf(lockScreen, backgroundStart, overlay).count { it } >= 2
-    }.getOrDefault(true)
-}
-
-/** 权限体检卡里的单行状态 */
 @Composable
-private fun PermissionRow(name: String, granted: Boolean, why: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (granted) {
-            Icon(AppIcons.Check, null, tint = PaperColors.Pine, modifier = Modifier.size(18.dp))
-        } else {
-            Icon(AppIcons.Cross, null, tint = Color(0xFFB3261E), modifier = Modifier.size(18.dp))
+private fun PillsIllustration(injection: Boolean, size: androidx.compose.ui.unit.Dp) {
+    if (injection) {
+        Box(
+            Modifier
+                .size(size)
+                .shadow(10.dp, CircleShape, clip = false, ambientColor = Color(0x223D2F8A), spotColor = Color(0x223D2F8A))
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(0xFFE5DEFF), Color(0xFFC7B6FA)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(AppIcons.Syringe, null, tint = Color(0xFF5B3FBF), modifier = Modifier.size(size * 0.56f))
         }
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = PaperColors.Ink)
-            Text(why, fontSize = 12.sp, color = PaperColors.Sub)
-        }
-    }
-}
-
-/** 跳到系统设置里的"闹钟和提醒"页 */
-private fun openFullScreenSettings(context: Context) {
-    val app = context.applicationContext
-    val intent = if (Build.VERSION.SDK_INT >= 34) {
-        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + app.packageName))
     } else {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra("android.provider.extra.APP_PACKAGE", app.packageName)
+        // 斜放胶囊：白色下半段 + 柠檬黄上半段 + 高光
+        Box(
+            Modifier
+                .size(size)
+                .rotate(38f),
+            contentAlignment = Alignment.Center
+        ) {
+            // 胶囊整体阴影
+            Box(
+                Modifier
+                    .width(size * 0.94f)
+                    .height(size * 0.48f)
+                    .shadow(8.dp, PillShape, clip = true, ambientColor = Color(0x55C99A00), spotColor = Color(0x55C99A00))
+                    .clip(PillShape)
+                    .background(
+                        Brush.linearGradient(
+                            0f to Color(0xFFF7C948),
+                            0.48f to Color(0xFFFFD75E),
+                            0.52f to Color(0xFFF6F3EE),
+                            1f to Color(0xFFDCD8D0)
+                        )
+                    )
+            )
+            // 顶部高光条
+            Box(
+                Modifier
+                    .width(size * 0.62f)
+                    .height(size * 0.07f)
+                    .clip(PillShape)
+                    .background(Color.White.copy(alpha = 0.55f))
+            )
+        }
+        // 立体光斑
+        Box(
+            Modifier
+                .size(size * 0.3f)
+                .rotate(38f)
+        )
     }
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    app.startActivity(intent)
 }
 
-/** Android 12+ 是否已授予"闹钟和提醒"（精确闹钟）权限 */
-private fun checkExactAlarmGranted(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= 31) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-        return try { am.canScheduleExactAlarms() } catch (e: Exception) { false }
+/** 进行中但非焦点的紧凑卡（简版：链接到打卡提示）。 */
+@Composable
+private fun DueNowCard(st: SlotDayState, med: Medicine?, onCheck: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .softCard(shape = RoundedCornerShape(26.dp), color = Color(0xFFFFF0A0), elevation = 10.dp)
+            .clickable(onClick = onCheck)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                st.slot.name + " · 进行中",
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4A3A08)
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(med?.name ?: st.slot.name, fontSize = 21.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "现在该吃了 · 点这里直接记录时间",
+                fontSize = 13.sp, color = Color(0xFF5C4A14), fontWeight = FontWeight.Medium
+            )
+        }
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(PaperColors.Action),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(AppIcons.Check, "现在打卡", tint = Color.White, modifier = Modifier.size(22.dp))
+        }
     }
-    return true
 }
 
-/** 跳到系统设置里的"闹钟和提醒"（精确闹钟权限）页 */
-private fun openExactAlarmSettings(context: Context) {
-    val app = context.applicationContext
-    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + app.packageName))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { app.startActivity(intent) }
+/** 超时未打卡的紧凑卡：浅珊瑚底，点「补打卡」打开补打卡弹窗（可留备注，拍照或普通）。 */
+@Composable
+private fun OverdueNowCard(st: SlotDayState, med: Medicine?, onOpen: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .softCard(shape = RoundedCornerShape(26.dp), color = Color(0xFFFFE0D4), elevation = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(st.slot.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "已超时未打卡 · " + (med?.name ?: "到点再选药"),
+                fontSize = 13.sp, color = Color(0xFF9B3A24), fontWeight = FontWeight.Medium
+            )
+        }
+        Box(
+            Modifier
+                .clip(PillShape)
+                .background(PaperColors.Action)
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
+        ) {
+            Text("补打卡", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+    }
 }
 
-/** 跳到本应用的系统"应用详情"页 */
-private fun openAppDetailsSettings(context: Context) {
-    val app = context.applicationContext
-    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.packageName))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { app.startActivity(intent) }
-        .onFailure {
-            runCatching {
-                app.startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+/** 查看过去某天：当天没打上卡。 */
+@Composable
+private fun MissedDayCard(st: SlotDayState, med: Medicine?) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .background(PaperColors.Muted)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${st.slot.name}  " + TimeLogic.fmtMin(st.slot.startMin) + " – " + TimeLogic.fmtMin(st.slot.endMin),
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B6F84)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(med?.name ?: "到点再选药", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4A4F63))
+        }
+        Text("未打卡", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF878A9E))
+    }
+}
+
+/** 还没到时间的时段：灰紫弱化底，只显示时间胶囊 + 药品、剂量，不放任何按钮。 */
+@Composable
+private fun UpcomingTimelineCard(st: SlotDayState, med: Medicine?, isFocus: Boolean, isToday: Boolean) {
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(Color(0xFFF0F0F6), Color(0xFFECECF4))))
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .clip(PillShape)
+                    .background(Color(0xFFE4E4EE))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(AppIcons.History, null, tint = Color(0xFF6E7086), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    TimeLogic.fmtMin(st.slot.startMin) + " – " + TimeLogic.fmtMin(st.slot.endMin),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF55586C)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(st.slot.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6E7086), maxLines = 1)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                med?.name ?: "到点再选药",
+                fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3A3E52),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+            )
+            if (med != null && med.dose.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(med.dose, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF5D6177), maxLines = 1)
             }
         }
+        if (isFocus && isToday) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "还有 ${fmtRemain(TimeLogic.startOf(TimeLogic.today(), st.slot))} 到点 · 到点会准时提醒",
+                fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF6F6A8E)
+            )
+        }
+    }
+}
+
+/**
+ * 已打卡卡（v2.85 参考稿）：薄荷绿底大圆角；
+ * 顶部左侧绿色圆勾 + 「HH:MM 已打卡」浅绿胶囊；
+ * 中间大号药名 + 剂量·备注；
+ * 右侧 88dp 圆角照片缩略图（有照片时，可点开看大图；无照片显示「未拍照 · 仅记录时间」小字）；
+ * 底部右侧打卡时间（若有照片，时间显示在缩略图下方右侧）。
+ */
+@Composable
+private fun DoneTimelineCard(
+    st: SlotDayState,
+    mint: Color,
+    isFocus: Boolean,
+    evidenceDays: Int,
+    onPhoto: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val rec = st.checkIn ?: return
+    val hasPhoto = rec.evidenceKind == EvidenceKind.PHOTO.name && rec.evidenceFile.isNotBlank()
+    val bmp = if (hasPhoto) {
+        remember(rec.evidenceFile) {
+            runCatching {
+                android.graphics.BitmapFactory.decodeFile(EvidenceStore.file(context, rec.evidenceFile).absolutePath)
+            }.getOrNull()
+        }
+    } else null
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .softCard(shape = shape, color = mint, elevation = 10.dp)
+            .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f)) {
+            // 顶部：绿色勾 + 时段 + 已打卡时间胶囊
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(PaperColors.Green),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(AppIcons.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(PillShape)
+                        .background(Color.White.copy(alpha = 0.42f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${rec.slotName} 已打卡${TimeLogic.fmtTime(rec.doneAt)}" + (if (rec.late) " · 补" else ""),
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D3B2E),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                rec.medName.ifBlank { st.slot.name },
+                fontSize = 23.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                rec.medDose.ifBlank { if (rec.late) "补打卡记录" else "已按时服药" } + (if (rec.late && rec.note.isNotBlank()) " · 备注：${rec.note}" else ""),
+                fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF3F554C),
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(10.dp))
+            // 底部行：药名剂量 · 补打卡小胶囊
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!hasPhoto) {
+                    Text("未拍照 · 仅记录时间", fontSize = 12.sp, color = Color(0xFF4C6B5F), fontWeight = FontWeight.Medium)
+                } else if (bmp == null) {
+                    Text("照片已随保留期清理（$evidenceDays 天）", fontSize = 12.sp, color = Color(0xFF4C6B5F), fontWeight = FontWeight.Medium)
+                } else {
+                    Text("已拍照留存 · 点右侧查看", fontSize = 12.sp, color = Color(0xFF4C6B5F), fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        // 右侧：照片缩略图（可点开看大图）；无照片时显示大号打卡时间
+        Column(horizontalAlignment = Alignment.End) {
+            if (bmp != null) {
+                Box(
+                    Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onPhoto(rec.evidenceFile) }
+                        .semantics { contentDescription = "打卡照片" }
+                ) {
+                    androidx.compose.foundation.Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    TimeLogic.fmtTime(rec.doneAt),
+                    fontSize = 21.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink
+                )
+            } else {
+                Text(
+                    TimeLogic.fmtTime(rec.doneAt),
+                    fontSize = 21.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink,
+                    modifier = Modifier.padding(top = 22.dp)
+                )
+            }
+        }
+    }
+}
+
+/** 今天全部打完卡后的收尾卡：薄荷绿安心提示。 */
+@Composable
+private fun CompletedAllCard(total: Int) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .softCard(shape = RoundedCornerShape(24.dp), color = Color(0xFFE4F6EE), elevation = 6.dp)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(30.dp).clip(CircleShape).background(PaperColors.GreenDeep),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(AppIcons.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Text("今天 $total 顿都记好了，安心休息", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = PaperColors.Pine)
+    }
 }

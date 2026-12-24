@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 药盒抽屉一行：左边彩色标签耳（时段名）+ 右边状态；整体是暖纸白卡 -->
+<!-- v2.85 时间流一行：左侧时段耳（时段+开始时间）+ 右侧药品/时间/状态，按用药时间从上到下排 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_row_box"
     android:layout_width="match_parent"
@@ -25,7 +25,8 @@
         android:paddingEnd="10dp"
         android:paddingTop="7dp"
         android:paddingBottom="7dp"
-        android:text="早餐药"
+        android:text="07:30\n早餐药"
+        android:lineSpacingExtra="1dp"
         android:textColor="#FF2A2018"
         android:textSize="14sp"
         android:textStyle="bold" />

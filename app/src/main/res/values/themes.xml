@@ -1,15 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.MedCheck" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FAF6EE</item>
+        <item name="android:windowBackground">#F1EFFA</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
-    <!-- 锁屏全屏打卡：暖纸底 + 锁屏可见 + 亮屏，避免闪烁白屏 -->
+    <!-- 拍照打卡页：相机取景前的深色底，避免白屏闪一下 -->
+    <style name="Theme.MedCheck.Capture" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E0E13</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- 锁屏全屏打卡：淡紫白底 + 锁屏可见 + 亮屏，避免闪烁白屏 -->
     <style name="Theme.MedCheck.FullScreen" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FAF6EE</item>
+        <item name="android:windowBackground">#F1EFFA</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

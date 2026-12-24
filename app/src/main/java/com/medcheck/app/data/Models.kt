@@ -33,7 +33,7 @@ data class Medicine(
     val note: String = ""
 )
 
-/** 佐证方式：拍照 / 语音，空串表示未要求佐证（老版本打卡） */
+/** 打卡方式：PHOTO=拍照打卡 / NONE=普通打卡；VOICE 为旧版数据兼容保留 */
 enum class EvidenceKind { NONE, PHOTO, VOICE }
 
 /** 一条打卡记录 */
