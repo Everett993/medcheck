@@ -9,8 +9,8 @@ import com.medcheck.app.data.TimeLogic
 import java.time.LocalDate
 
 /**
- * 负责把“时段开始时刻”注册成系统闹钟，并在打卡/改设置后重新安排。
- * 每个时段每分钟最多触发一次（由 AlarmReceiver 控制），到点且没打卡就一直提醒，直到打卡。
+ * 负责把“时段开始时刻”注册成系统闹钟，并在记录服药/改设置后重新安排。
+ * 每个时段每分钟最多触发一次（由 AlarmReceiver 控制），到点且没有记录就一直提醒，直到用户记录服药。
  * 使用非精确调度（setAndAllowWhileIdle），不申请 SCHEDULE_EXACT_ALARM 权限，
  * 纯靠通知栏提醒，避免 MIUI 闹钟权限的麻烦。
  */
@@ -36,18 +36,17 @@ object AlarmScheduler {
         data.slots.filter { it.enabled }.forEach { slot ->
             val now = System.currentTimeMillis()
             val startToday = TimeLogic.startOf(today, slot)
-            if (startToday > now) {
-                scheduleSlot(am, app, slot, today)
-            }
+            if (startToday > now && data.reminderAtStart) scheduleSlot(am, app, slot, today)
             scheduleSlot(am, app, slot, today.plusDays(1))
         }
 
-        // 到点未打卡 → 提醒家人（按设定容忍分钟数，在开始时刻之后触发）
+        // 到点未记录 → 提醒家人（按设定容忍分钟数，在开始时刻之后触发）
         if (data.familyPushEnabled && data.familyPushToken.isNotBlank()) {
             data.slots.filter { it.enabled }.forEach { slot ->
                 val now = System.currentTimeMillis()
                 val checkToday = TimeLogic.startOf(today, slot) + data.familyUncheckinMinutes.toLong() * 60_000L
-                if (checkToday > now) {
+                val checkEndToday = TimeLogic.endOf(today, slot) + data.familyUncheckinMinutes.toLong() * 60_000L
+                if (checkToday > now && checkEndToday > now) {
                     scheduleFamilyCheck(am, app, slot, today, data.familyUncheckinMinutes)
                 }
                 scheduleFamilyCheck(am, app, slot, today.plusDays(1), data.familyUncheckinMinutes)
@@ -64,7 +63,7 @@ object AlarmScheduler {
         schedule(am, triggerAt, pi)
     }
 
-    /** 到点 + 容忍分钟后的“家人未打卡提醒”闹钟 */
+    /** 到点 + 容忍分钟后的“家人未记录提醒”闹钟 */
     private fun scheduleFamilyCheck(am: AlarmManager, context: Context, slot: com.medcheck.app.data.DoseSlot, date: LocalDate, graceMin: Int) {
         val triggerAt = TimeLogic.startOf(date, slot) + graceMin.toLong() * 60_000L
         val pi = familyCheckPendingIntent(context, slot.id, date.toString())
@@ -142,7 +141,7 @@ object AlarmScheduler {
         schedule(am, triggerAt, pi)
     }
 
-    /** 每分钟提醒用的闹钟（当有未打卡时段时启用） */
+    /** 每分钟提醒用的闹钟（当有未记录时段时启用） */
     fun scheduleMinuteTick(context: Context) {
         val app = context.applicationContext
         val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager

@@ -1,15 +1,15 @@
 package com.medcheck.app.reminder
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.medcheck.app.data.MedRepository
-import com.medcheck.app.data.TimeLogic
-import com.medcheck.app.widget.WidgetUpdater
+import android.net.Uri
+import com.medcheck.app.CheckInActivity
 
 /**
- * 处理通知上的「打卡」按钮，以及小组件传来的打卡广播。打卡不可撤销。
- * 注意：这里不启动 Activity，全部在后台完成——锁屏状态点通知按钮也能生效（能否在锁屏上点，取决于系统是否允许）。
+ * 兼容旧版通知、小组件里已经发出的 PendingIntent。
+ * 点击只打开对应日期和时段的确认页，绝不在后台写服药记录，也不会把旧通知记成今天。
  */
 class ActionReceiver : BroadcastReceiver() {
     companion object {
@@ -17,36 +17,22 @@ class ActionReceiver : BroadcastReceiver() {
         const val EXTRA_SLOT_ID = "slot_id"
         const val EXTRA_DATE = "date"
         const val EXTRA_MED_ID = "med_id"
+        const val ACTION_OPEN_RECORD = "com.medcheck.app.ACTION_OPEN_RECORD"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        val slotId = intent.getStringExtra(EXTRA_SLOT_ID) ?: return
-        val date = intent.getStringExtra(EXTRA_DATE) ?: TimeLogic.dateStr(TimeLogic.today())
-        val data = MedRepository.load(app)
-        val slot = data.slots.firstOrNull { it.id == slotId } ?: return
-
-        when (intent.action) {
-            NotificationHelper.ACTION_CHECK_IN,
-            ACTION_WIDGET_CHECK_IN -> {
-                val existing = MedRepository.findRecord(app, date, slotId)
-                if (existing != null) return // 已打卡：不可重复、不可撤销
-                // 拍照非强制：通知/小组件上的「打卡」直接记下时间（超时也是补打卡，不再强跳确认页）
-                // 如果通知里带了具体药品，用通知里的；否则用时段默认绑定
-                val medId = intent.getStringExtra(EXTRA_MED_ID) ?: slot.defaultMedId
-                val med = medId?.let { id -> data.medicines.firstOrNull { it.id == id } }
-                val record = MedRepository.checkIn(app, date, slot, med)
-                NotificationHelper.refreshActiveNotifications(app)
-                NotificationHelper.showDoneReceipt(app, record)
-                // 还有未打卡的时段就继续按分钟提醒
-                if (TimeLogic.dueStates(MedRepository.load(app)).isNotEmpty()) {
-                    AlarmScheduler.scheduleMinuteTick(app)
-                } else {
-                    AlarmScheduler.cancelMinuteTick(app)
-                }
-                WidgetUpdater.updateAll(app)
-            }
-
+        val slotId = intent.getStringExtra(EXTRA_SLOT_ID)
+            ?: intent.getStringExtra(NotificationHelper.EXTRA_SLOT_ID) ?: return
+        val date = intent.getStringExtra(EXTRA_DATE)
+            ?: intent.getStringExtra(NotificationHelper.EXTRA_DATE) ?: return
+        val open = Intent(app, CheckInActivity::class.java).apply {
+            action = ACTION_OPEN_RECORD
+            data = Uri.Builder().scheme("medcheck").authority("record").appendPath(date).appendPath(slotId).build()
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(CheckInActivity.EXTRA_SLOT_ID, slotId)
+            putExtra(CheckInActivity.EXTRA_DATE, date)
         }
+        runCatching { app.startActivity(open) }
     }
 }

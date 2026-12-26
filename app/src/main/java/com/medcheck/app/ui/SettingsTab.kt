@@ -214,7 +214,7 @@ fun SettingsTab(data: AppData) {
                     MedRepository.updateSettings(context) { it.copy(sound = v) }
                     com.medcheck.app.reminder.NotificationHelper.ensureChannels(context)
                 }
-                SettingSwitchRow("锁屏全屏打卡", data.fullScreenCheckIn) { v ->
+                SettingSwitchRow("锁屏全屏提醒", data.fullScreenCheckIn) { v ->
                     MedRepository.updateSettings(context) { it.copy(fullScreenCheckIn = v) }
                     afterChange(context)
                 }
@@ -270,6 +270,32 @@ fun SettingsTab(data: AppData) {
                         Icon(AppIcons.ChevronRight, null, tint = Color(0xFFB9BBC8), modifier = Modifier.size(18.dp))
                     }
                 }
+            }
+        }
+
+        // ===== 界面手感：默认普通清晰；放大触感仍遵循系统减少动态效果 =====
+        item {
+            SettingsSurfaceCard(color = Color(0xFFF0F8F4), elevation = 0.dp) {
+                Text("界面手感", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = PaperColors.Ink)
+                Spacer(Modifier.height(4.dp))
+                Text("普通模式，清晰阅读，不放大卡片。", fontSize = 14.sp, color = PaperColors.Sub)
+                SettingSwitchRow("齿轮滚动手感", data.motionSwitches) { v ->
+                    MedRepository.updateSettings(context) { it.copy(motionSwitches = v) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("卡片触感", fontSize = 16.sp, color = PaperColors.Ink)
+                Spacer(Modifier.height(8.dp))
+                SegmentedPills(
+                    options = listOf(1f to "普通", 1.35f to "明显", 1.7f to "放大"),
+                    selected = when { data.motionScale >= 1.6f -> 1.7f; data.motionScale >= 1.25f -> 1.35f; else -> 1f },
+                    onSelect = { scale -> MedRepository.updateSettings(context) { it.copy(motionScale = scale) } },
+                    selectedBg = PaperColors.Pine,
+                    selectedFg = Color.White,
+                    track = Color(0xFFE0EDE7),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(if (data.motionSwitches) "绿色表示已开启。滑动时按档位调整卡片层次与深度，抬手回弹；实际震感取决于系统触感设置和减少动态效果。" else "已关闭滚轮倾斜和抬手回弹，仅保留清晰翻页。", fontSize = 13.sp, color = Color(0xFF3A624F), lineHeight = 20.sp)
             }
         }
 
@@ -344,11 +370,11 @@ fun SettingsTab(data: AppData) {
 
 /** 设置页通用的白色大圆角卡。 */
 @Composable
-private fun SettingsSurfaceCard(content: @Composable () -> Unit) {
+private fun SettingsSurfaceCard(color: Color = Color(0xFFFCFBFE), elevation: androidx.compose.ui.unit.Dp = 12.dp, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .softCard(shape = RoundedCornerShape(28.dp), color = Color(0xFFFCFBFE), elevation = 12.dp)
+            .softCard(shape = RoundedCornerShape(28.dp), color = color, elevation = elevation)
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) { content() }
 }

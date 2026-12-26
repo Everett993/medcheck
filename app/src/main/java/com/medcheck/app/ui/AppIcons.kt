@@ -386,7 +386,7 @@ object AppIcons {
         circle(12f, 13.4f, 1.4f)
     }
 
-    /** 相机实心：拍照打卡按钮上的白图标 */
+    /** 相机实心：拍照留证按钮上的白图标 */
     val CameraFill: ImageVector = filled("cameraFill") {
         moveTo(8.6f, 5f); lineTo(10f, 3.4f); lineTo(14f, 3.4f); lineTo(15.4f, 5f)
         lineTo(18.4f, 5f)

@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 拍照打卡：应用内相机预览与拍照 -->
+    <!-- 拍照留证：应用内相机预览与拍照 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- 自定义录音播报（设置页录一段到点播报的提醒语音）需要录音权限 -->
@@ -55,7 +55,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 锁屏全屏打卡界面（由 full-screen intent 触发，锁屏时直接弹出） -->
+        <!-- 锁屏全屏提醒界面（由 full-screen intent 触发，锁屏时直接弹出） -->
         <activity
             android:name=".CheckInActivity"
             android:exported="false"
@@ -64,7 +64,7 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.MedCheck.FullScreen" />
 
-        <!-- 拍照打卡：CameraX 自定义拍照页（应用内实时预览 + 请对准药品拍摄 + 大快门） -->
+        <!-- 拍照留证：CameraX 自定义拍照页（应用内实时预览 + 请对准药品拍摄 + 大快门） -->
         <activity
             android:name=".ui.PhotoCaptureActivity"
             android:exported="false"
@@ -97,7 +97,7 @@
             android:name=".widget.WidgetUpdaterReceiver"
             android:exported="false" />
 
-        <!-- 打卡完成后的“已打卡 / 撤销”后台接收器 -->
+        <!-- 旧版通知/小组件动作的兼容入口（只打开确认页，不自动写入） -->
         <receiver
             android:name=".reminder.ActionReceiver"
             android:exported="false" />

@@ -10,7 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import com.medcheck.app.R
 
-/** 小组件 / 后台操作的统一入口：打卡（不可撤销）、刷新。 */
+/** 小组件 / 后台操作的统一入口：记录服药（可取消）、刷新。 */
 object WidgetUpdater {
 
     /** 刷新所有桌面小组件（不阻塞调用方；如果当前没有拖动小组件实例，会静默忽略异常） */
@@ -25,7 +25,7 @@ object WidgetUpdater {
             for (id in ids) {
                 mgr.updateAppWidget(id, views)
             }
-            // ListView 数据源：通知工厂重新拉取最新数据（打卡后行状态要立刻变）
+            // ListView 数据源：通知工厂重新拉取最新数据（记录后行状态要立刻变）
             mgr.notifyAppWidgetViewDataChanged(ids, R.id.w_rows)
             // 两分钟后刷新，桌面视图自动刷新进度/摘要，不依赖应用进程常驻
             val nextMinute = SystemClock.elapsedRealtime() + TICK_MILLIS

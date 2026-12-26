@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.Color
  * 药记 v2.85「淡紫奶油 · 粉彩卡片」设计令牌（对应《药记 App UI 设计规范 v2.85》）。
  *
  * 高明度淡紫白底 + 墨蓝文字 + 深色主按钮 + 粉彩状态卡：
- *  - 进行中 / 焦点卡：柠檬黄（Sun）；已打卡：薄荷绿（Mint）；超时：珊瑚（Coral）；
+ *  - 进行中 / 焦点卡：柠檬黄（Sun）；已服用：薄荷绿（Mint）；超时：珊瑚（Coral）；
  *  - 未来 / 待服：灰紫弱化底（Muted）；选中日期 / 分段：薰衣草紫（Lavender / Violet）。
  */
 object PaperColors {

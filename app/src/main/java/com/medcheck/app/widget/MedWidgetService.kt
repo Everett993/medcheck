@@ -7,6 +7,7 @@ import android.widget.RemoteViewsService
 import com.medcheck.app.R
 import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.SlotDayState
+import com.medcheck.app.data.Medicine
 import com.medcheck.app.data.TimeLogic
 import java.time.Clock
 
@@ -37,41 +38,39 @@ internal data class MedRow(
 /** 行视觉状态：完成 / 进行中 / 超时 / 待服 */
 internal enum class RowState { DONE, DUE, OVERDUE, WAIT }
 
-internal fun buildRow(state: SlotDayState, medNames: Map<String, String>, index: Int, doneTone: Int = -1, highlight: Boolean = false): MedRow {
+internal fun buildRow(state: SlotDayState, medNames: Map<String, Medicine>, index: Int, doneTone: Int = -1, highlight: Boolean = false): MedRow {
     val rec = state.checkIn
-    val medText = rec?.medName
-        ?: state.slot.defaultMedId?.let { medNames[it] }
-        ?: "到点再选药"
-    val dose = when {
-        rec != null && rec.medDose.isNotBlank() -> rec.medDose
-        else -> ""
+    val medText = if (rec != null) {
+        rec.recordedMedicines.joinToString("\n") { it.name + if (it.dose.isNotBlank()) " · " + it.dose else "" }.ifBlank { "未选择药品" }
+    } else {
+        val planned = state.slot.doses.mapNotNull { item -> medNames[item.medId]?.let { m -> m.name + if (item.dose.ifBlank { m.dose }.isNotBlank()) " · " + item.dose.ifBlank { m.dose } else "" } }
+        planned.joinToString("\n").ifBlank { "未选择药品" }
     }
-    val sub = if (dose.isNotBlank()) "$medText · $dose" else medText
-    val time = TimeLogic.fmtMin(state.slot.startMin) + " – " + TimeLogic.fmtMin(state.slot.endMin)
+    val time = TimeLogic.timeRange(state.slot)
     val rowState: RowState
     val status: String
     when {
         state.isDone -> {
             rowState = RowState.DONE
-            status = (if (rec?.late == true) "补 " else "") + TimeLogic.fmtTime(rec?.doneAt ?: 0L)
+            status = "已服用 " + TimeLogic.fmtDoneTime(rec!!)
         }
         state.isOverdue -> {
             rowState = RowState.OVERDUE
-            status = "超时补打卡"
+            status = "需要用药"
         }
         state.isDue -> {
             rowState = RowState.DUE
-            status = "现在打卡"
+            status = "需要服药"
         }
         else -> {
             rowState = RowState.WAIT
-            status = "待服"
+            status = if (state.isToday) "待服" else "已安排"
         }
     }
     return MedRow(
         slotId = state.slot.id,
         ear = state.slot.name,
-        med = sub,
+        med = medText,
         time = time,
         status = status,
         state = rowState,
@@ -89,7 +88,7 @@ internal fun orderTodayStates(states: List<SlotDayState>): List<SlotDayState> =
 
 /**
  * 小组件的行列表：今天所有启用的时段各一行，按用药时间从早到晚（与首页时间轴一致）；每行带一个状态，
- * 已完成时段按打卡先后映射到首页同一套 5 档绿色（同 doneToneOf）。
+ * 已完成时段按记录时间先后映射到首页同一套 5 档绿色（同 doneToneOf）。
  */
 internal fun todayRows(context: Context, clock: Clock = Clock.systemDefaultZone()):
     Pair<List<MedRow>, Int> {
@@ -98,7 +97,7 @@ internal fun todayRows(context: Context, clock: Clock = Clock.systemDefaultZone(
     } catch (e: Exception) {
         MedRepository.empty()
     }
-    val medNames = data.medicines.associate { it.id to it.name }
+    val medNames = data.medicines.associateBy { it.id }
     val states = try {
         TimeLogic.todayStates(data, clock)
     } catch (e: Exception) {
@@ -113,7 +112,7 @@ internal fun todayRows(context: Context, clock: Clock = Clock.systemDefaultZone(
     }.toMap()
     val ordered = orderTodayStates(states)
     // 当前「进行中」优先高亮；没有进行中时，高亮最早到来的「下一顿」
-    val focusId = ordered.firstOrNull { it.isDue }?.slot?.id
+    val focusId = ordered.firstOrNull { it.isDue || it.isOverdue }?.slot?.id
         ?: ordered.firstOrNull { it.isUpcoming }?.slot?.id
     val rows = ordered.mapIndexed { i, s ->
         buildRow(s, medNames, i, toneOf[s.slot.id] ?: -1, highlight = s.slot.id == focusId)

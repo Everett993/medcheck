@@ -1,5 +1,22 @@
 package com.medcheck.app.ui
 
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.drawBehind
 
 import androidx.compose.foundation.BorderStroke
@@ -144,7 +161,8 @@ fun AppTextField(
     borderColor: Color = Color(0xFFDAD5EF),
     textSize: Int = 17,
     bold: Boolean = true,
-    textAlign: TextAlign = TextAlign.Start
+    textAlign: TextAlign = TextAlign.Start,
+    isError: Boolean = false
 ) {
     OutlinedTextField(
         value = value,
@@ -165,10 +183,10 @@ fun AppTextField(
         shape = RoundedCornerShape(16.dp),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color(0xFFFBFAFF),
-            unfocusedContainerColor = container,
-            focusedBorderColor = PaperColors.LavenderDeep,
-            unfocusedBorderColor = borderColor,
+            focusedContainerColor = if (isError) Color(0xFFFFF7F5) else Color(0xFFFBFAFF),
+            unfocusedContainerColor = if (isError) Color(0xFFFFF7F5) else container,
+            focusedBorderColor = if (isError) PaperColors.Error else PaperColors.LavenderDeep,
+            unfocusedBorderColor = if (isError) PaperColors.Error else borderColor,
             cursorColor = PaperColors.LavenderDeep,
             focusedTextColor = PaperColors.Ink,
             unfocusedTextColor = PaperColors.Ink
@@ -176,26 +194,48 @@ fun AppTextField(
     )
 }
 
-/** 开关：开启薄荷绿轨道 + 白圆；关闭灰轨道。 */
+/** 实体拨动开关：高对比深绿轨道、白色圆钮和短行程回弹；点按真的触发系统触感。 */
 @Composable
 fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
-    Switch(
-        checked = checked,
-        onCheckedChange = onChange,
-        enabled = enabled,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.White,
-            checkedTrackColor = PaperColors.SwitchTrack,
-            checkedBorderColor = PaperColors.SwitchTrack,
-            uncheckedThumbColor = Color.White,
-            uncheckedTrackColor = Color(0xFFE2E3EA),
-            uncheckedBorderColor = Color(0xFFE2E3EA),
-            disabledCheckedTrackColor = Color(0xFFC9D4CF),
-            disabledUncheckedTrackColor = Color(0xFFECECF0),
-            disabledCheckedThumbColor = Color.White,
-            disabledUncheckedThumbColor = Color.White
-        )
-    )
+    val view = LocalView.current
+    val thumb by animateFloatAsState(if (checked) 1f else 0f, spring(dampingRatio = .78f, stiffness = 720f), label = "switch knob")
+    val tint = animateColorAsState(if (checked) Color(0xFF14805A) else Color(0xFFC8CFDA), tween(150), label = "switch track")
+    val base = if (enabled) tint.value else if (checked) Color(0xFF8CB9A8) else Color(0xFFE1E5EA)
+    Box(
+        modifier = Modifier.width(60.dp).height(48.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch,
+                interactionSource = remember { MutableInteractionSource() }, indication = null) { next ->
+                if (enabled) {
+                    // Do not ignore the system haptic setting: silent / haptic-off users keep silence.
+                    val key = if (Build.VERSION.SDK_INT >= 30) {
+                        if (next) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.CLOCK_TICK
+                    } else android.view.HapticFeedbackConstants.KEYBOARD_TAP
+                    view.performHapticFeedback(key)
+                    onChange(next)
+                }
+            }.semantics { stateDescription = if (checked) "已开启" else "已关闭" },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.width(58.dp).height(36.dp)) {
+            val trackW = 54.dp.toPx(); val trackH = 32.dp.toPx()
+            val left = (size.width - trackW) / 2f; val top = (size.height - trackH) / 2f
+            val radius = CornerRadius(trackH / 2f, trackH / 2f)
+            val r = androidx.compose.ui.geometry.Rect(left, top, left + trackW, top + trackH)
+            drawRoundRect(color = Color(0xFF23382F).copy(alpha = if (enabled) .13f else .05f), topLeft = Offset(left, top + 1.5.dp.toPx()), size = Size(trackW, trackH), cornerRadius = radius)
+            drawRoundRect(brush = Brush.verticalGradient(listOf(if (checked) Color(0xFF20936B) else base, base), startY = top, endY = top + trackH), topLeft = Offset(left, top), size = Size(trackW, trackH), cornerRadius = radius)
+            drawRoundRect(color = if (checked) Color(0xFF0D6B4A).copy(alpha = if (enabled) .75f else .35f) else Color(0xFFB4BECB).copy(alpha = if (enabled) .85f else .35f), topLeft = Offset(left, top), size = Size(trackW, trackH), cornerRadius = radius, style = Stroke(1.1.dp.toPx()))
+            // Tiny white tick on the ON side makes state clear for colour-blind users, before the knob slides past it.
+            if (checked) drawCircle(color = Color.White.copy(alpha = .7f), radius = 1.5.dp.toPx(), center = Offset(left + 12.dp.toPx(), top + trackH / 2f))
+            val rThumb = 13.4.dp.toPx()
+            val cx = left + 15.dp.toPx() + (trackW - 30.dp.toPx()) * thumb
+            val cy = top + trackH / 2f
+            // Close contact shadow + white cap with slightly tinted lower rim, no blur allocation.
+            drawCircle(color = Color(0xFF153F32).copy(alpha = if (enabled) .25f else .10f), radius = rThumb, center = Offset(cx, cy + 1.5.dp.toPx()))
+            drawCircle(color = Color(0xFF153F32).copy(alpha = if (enabled) .11f else .05f), radius = rThumb + .9.dp.toPx(), center = Offset(cx, cy + .8.dp.toPx()))
+            drawCircle(brush = Brush.verticalGradient(listOf(Color.White, if (enabled) Color(0xFFF4FAF7) else Color(0xFFF8F9FA)), startY = cy - rThumb, endY = cy + rThumb), radius = rThumb - .4.dp.toPx(), center = Offset(cx, cy))
+            drawCircle(color = Color(0xFF0D6B4A).copy(alpha = .14f), radius = rThumb - .5.dp.toPx(), center = Offset(cx, cy), style = Stroke(.8.dp.toPx()))
+        }
+    }
 }
 
 /** 分段选择器：浅灰胶囊轨道 + 选中项白/淡紫滑块。options: label to key。 */
@@ -361,7 +401,7 @@ fun PrimaryButtonContent(text: String, fontSize: Int = 18) {
 @Composable
 fun currentComposeContext(): android.content.Context = androidx.compose.ui.platform.LocalContext.current
 
-/** 任何打卡/设置变更后统一刷新：通知回执 + 重新排闹钟 + 每分钟刷新 + 小组件。 */
+/** 任何服药记录或计划变更后统一刷新：重新排闹钟 + 通知 + 分钟复查 + 小组件。 */
 internal fun afterChange(context: android.content.Context) {
     val data = com.medcheck.app.data.MedRepository.load(context)
     com.medcheck.app.reminder.AlarmScheduler.rescheduleAll(context)

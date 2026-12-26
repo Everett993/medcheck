@@ -46,16 +46,14 @@
             android:text="二甲双胍 · 1 片"
             android:textColor="#FF2A2018"
             android:textSize="14sp"
-            android:textStyle="bold"
-            android:singleLine="true"
-            android:ellipsize="end" />
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/w_row_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
-            android:text="07:00 – 09:00"
+            android:text="07:30–09:00"
             android:textColor="#FF6B5B4E"
             android:textSize="12sp" />
     </LinearLayout>
@@ -66,7 +64,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:text="打卡"
+        android:text="已服用"
         android:textColor="#FFC2410C"
         android:textSize="14sp"
         android:textStyle="bold" />

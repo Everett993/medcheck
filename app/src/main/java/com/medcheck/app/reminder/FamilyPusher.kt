@@ -11,7 +11,7 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * "到点未打卡自动提醒家人"——通过 PushPlus(推送加) 把消息推到家人微信。
+ * "到点未记录时提醒家人"——通过 PushPlus(推送加) 把消息推到家人微信。
  * 用户需关注 PushPlus 公众号获取自己的 token，填入设置即可。
  *
  * 只推一次（每个时段每天一次），不重复打扰。
@@ -23,7 +23,7 @@ object FamilyPusher {
 
     private val scope = CoroutineScope(Dispatchers.IO)
 
-    /** 到点后超过设定分钟数仍未打卡时调用。若已推过或未开启，则静默跳过。 */
+    /** 到点后超过设定分钟数仍未记录时调用。若已推过或未开启，则静默跳过。 */
     fun pushUncheckin(context: Context, slotId: String, date: String, slotName: String, timeText: String, medText: String) {
         val app = context.applicationContext
         val data = MedRepository.load(app)
@@ -34,7 +34,7 @@ object FamilyPusher {
 
         val title = "服药提醒：" + slotName
         val content = buildString {
-            append("【").append(slotName).append("】").append(timeText).append(" 还没有打卡。")
+            append("【").append(slotName).append("】").append(timeText).append(" 还没有服药记录。")
             if (medText.isNotBlank()) append("\n（").append(medText).append("）")
             append("\n请提醒家人尽快用药。")
         }

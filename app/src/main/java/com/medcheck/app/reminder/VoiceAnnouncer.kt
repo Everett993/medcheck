@@ -141,7 +141,7 @@ object VoiceAnnouncer {
                 .replace("{药}", medName ?: "")
                 .replace("{时段}", slotName)
         }
-        return (if (isInjection) "该打针了，" else "该吃药了，") + slotName
+        return (if (isInjection) "该用药了，" else "该服药了，") + slotName
     }
 
     /**
@@ -150,13 +150,15 @@ object VoiceAnnouncer {
      */
     fun previewText(data: AppData, draft: String): String {
         val slot = data.slots.firstOrNull { it.enabled } ?: data.slots.firstOrNull()
-        val slotName = slot?.name ?: "早餐药"
-        val boundName = slot?.defaultMedId?.let { id -> data.medicines.firstOrNull { it.id == id }?.name }
-        val medName = boundName ?: data.medicines.firstOrNull()?.name ?: "您的药"
+        val slotName = slot?.name ?: "用药"
+        val byId = data.medicines.associateBy { it.id }
+        val boundNames = slot?.doses?.mapNotNull { byId[it.medId]?.name }.orEmpty()
+        val medName = boundNames.takeIf { it.isNotEmpty() }?.joinToString("、")
+            ?: data.medicines.firstOrNull()?.name ?: "您的药"
         val raw = draft.trim()
         if (raw.isEmpty()) {
-            val injection = data.medicines.firstOrNull { it.name == medName }?.kind == com.medcheck.app.data.MedKind.INJECTION
-            return (if (injection) "该打针了，" else "该吃药了，") + slotName
+            val injection = boundNames.isNotEmpty() && slot?.doses?.any { byId[it.medId]?.kind == com.medcheck.app.data.MedKind.INJECTION } == true
+            return (if (injection) "该用药了，" else "该服药了，") + slotName
         }
         return raw.replace("{药}", medName).replace("{时段}", slotName)
     }

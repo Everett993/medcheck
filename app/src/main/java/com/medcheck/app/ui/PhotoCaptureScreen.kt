@@ -84,7 +84,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * 自定义 CameraX 拍照页（拍照打卡专用）。
+ * 自定义 CameraX 拍照页（拍照留证专用）。
  *
  * 界面（取景状态）：顶部叠字「请对准药品拍摄」、左上角「取消」、右上角切换前后摄（有补光灯时还可开/关补光）、
  * 拍完后顶部文字与控制按钮全部收起，画面只显示所拍照片，底部保留「重拍 / 使用照片」、
@@ -312,7 +312,7 @@ private fun PhotoCaptureScreen(
             cameraExecutor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    // 在后台线程判断文件是否真的写入，避免空白照片直接用来打卡
+                    // 在后台线程判断文件是否真的写入，避免空白照片直接用于留证
                     val len = runCatching { file.length() }.getOrDefault(0L)
                     mainHandler.post {
                         vm.busy = false
@@ -465,7 +465,7 @@ private fun PhotoCaptureScreen(
         when {
             !hasCameraPermission -> {
                 CameraMessageCard(
-                    title = "需要相机权限才能拍照打卡",
+                    title = "需要相机权限才能拍照留证",
                     detail = "照片只保存在本机，供您自己回看，不会上传，也不会进相册。",
                     action = "允许使用相机",
                     onAction = {
@@ -502,7 +502,7 @@ private fun PhotoCaptureScreen(
             captured == null && vm.cameraError != null -> {
                 CameraMessageCard(
                     title = vm.cameraError ?: "相机暂不可用",
-                    detail = "您也可以返回后用普通打卡，拍照不是必须的。",
+                    detail = "也可以返回后直接确认服用了，拍照不是必须的。",
                     action = "重新打开相机",
                     onAction = { bindAttempt++ }
                 )
@@ -710,7 +710,7 @@ private fun CameraMessageCard(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Text("拍照是可选的，返回后可以直接普通打卡。", fontSize = 12.sp, color = PaperColors.Sub, textAlign = TextAlign.Center)
+            Text("拍照是可选留证，返回后可以直接确认服用了。", fontSize = 12.sp, color = PaperColors.Sub, textAlign = TextAlign.Center)
         }
     }
 }

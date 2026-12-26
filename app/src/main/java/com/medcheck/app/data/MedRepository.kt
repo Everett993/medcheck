@@ -5,16 +5,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import com.medcheck.app.reminder.EvidenceStore
+import java.time.LocalDate
 import java.util.UUID
 
-/**
- * 应用数据：时段、药品、打卡记录、设置。
- * 全部以 JSON 形式保存在 SharedPreferences 中（体积小、同步简单、可被小组件/通知直接读取）。
- * 未来要做多设备同步，只需要把 [AppData] 同步到服务器即可（见 README 的扩展说明）。
- */
 @Serializable
 data class AppData(
     val slots: List<DoseSlot> = defaultSlots(),
@@ -25,33 +20,26 @@ data class AppData(
     val sound: Boolean = true,
     val useAlarmClock: Boolean = false,
     val reminderAtStart: Boolean = true,
-    /** 锁屏时是否全屏弹出打卡界面（Android 14+ 需授予"闹钟和提醒"特殊权限） */
     val fullScreenCheckIn: Boolean = true,
-    /** 到点时用语音播报一次（"该吃药了/该打针了"），每个时段每天只播报一次 */
     val voiceAnnouncement: Boolean = true,
-    /** 播报音色：female=女声 / male=男声（取决于手机 TTS 引擎提供的声音，缺失时自动回退默认） */
     val voiceGender: String = "female",
-    /** 自定义播报词；留空则用默认"该吃药了/该打针了，+时段名"（可用 {药} {时段} 占位） */
     val voiceCustomText: String = "",
-    /** 自定义录音播报（家人自己录一段音频的文件名，存于 filesDir/voice/）；留空用 TTS 播报 */
     val voiceCustomAudio: String = "",
-    /** 是否开启"到点未打卡自动提醒家人"（微信推送） */
     val familyPushEnabled: Boolean = false,
-    /** 家人提醒用的推送令牌（PushPlus 微信推送） */
     val familyPushToken: String = "",
-    /** 到点后超过多少分钟仍未打卡，就提醒家人（默认 30 分钟） */
     val familyUncheckinMinutes: Int = 30,
-    /** 旧版强绑定开关：v2.85 起拍照为非强制入口，仅为兼容旧数据保留字段 */
     val strongBinding: Boolean = false,
-    /** 佐证文件（照片/录音）保留天数，到期自动删除（默认 3 天） */
-    val evidenceDays: Int = 3
+    val evidenceDays: Int = 3,
+    val motionSwitches: Boolean = true,
+    val motionScale: Float = 1f
 ) {
     companion object {
+        /** 只用于首次安装的空白模板；已有安装保留用户自己的时段，不悄悄重命名。 */
         fun defaultSlots(): List<DoseSlot> = listOf(
-            DoseSlot("s1", "早餐药", 7 * 60, 9 * 60),
-            DoseSlot("s2", "午餐药", 11 * 60, 13 * 60),
-            DoseSlot("s3", "晚餐药", 17 * 60, 19 * 60),
-            DoseSlot("s4", "睡前针", 21 * 60, 23 * 60)
+            DoseSlot("s1", "早间用药", 7 * 60, 9 * 60),
+            DoseSlot("s2", "午间用药", 11 * 60, 13 * 60),
+            DoseSlot("s3", "晚间用药", 17 * 60, 19 * 60),
+            DoseSlot("s4", "睡前用药", 21 * 60, 23 * 60)
         )
     }
 }
@@ -61,18 +49,15 @@ private val json = Json {
     encodeDefaults = true
 }
 
-/**
- * 对 [AppData] 的便捷操作。
- * 这个仓库是“同步读取 + 同步写入”的，方便在 receiver / Glance 小组件里直接调用。
- */
+/** 同步读写用锁保护。修改、记录、取消全部落盘到同一份 JSON，旧数据缺省字段会自动按默认值读取。 */
 object MedRepository {
     private const val PREFS = "medcheck_prefs"
     private const val KEY_DATA = "app_data"
-
+    private const val MAX_RECORDS = 400
     private val lock = Any()
     private val _data = MutableStateFlow(AppData())
     val data: StateFlow<AppData> = _data.asStateFlow()
-
+    @Volatile
     private var initialized = false
 
     fun init(context: Context) {
@@ -81,10 +66,11 @@ object MedRepository {
             if (initialized) return
             val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val raw = sp.getString(KEY_DATA, null)
-            val loaded = if (raw.isNullOrBlank()) AppData() else runCatching { json.decodeFromString(AppData.serializer(), raw) }.getOrDefault(AppData())
+            val loaded = if (raw.isNullOrBlank()) AppData() else runCatching {
+                json.decodeFromString(AppData.serializer(), raw)
+            }.getOrDefault(AppData())
             _data.value = loaded
             initialized = true
-            // 启动时顺带清理过期的佐证文件（照片/录音）
             EvidenceStore.cleanup(context, loaded.evidenceDays)
         }
     }
@@ -94,133 +80,173 @@ object MedRepository {
         return _data.value
     }
 
-    /** 小组件兜底用：读不出数据时返回一份空白默认数据，避免整个组件渲染失败 */
     fun empty(): AppData = AppData()
 
     private fun save(context: Context, data: AppData) {
         synchronized(lock) {
-            _data.value = data
             val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            // 记录只保留最近 400 条，避免无限增长
-            val trimmed = data.copy(records = data.records.takeLast(400))
-            // 用 commit() 同步落盘：桌面小组件 / 通知等其它组件可能立刻读取同一份 SharedPreferences，
-            // apply() 是异步写盘，极端情况下会读到旧值（造成小组件不同步）。
-            sp.edit().putString(KEY_DATA, json.encodeToString(AppData.serializer(), trimmed)).commit()
+            // 按落盘时间保留最新记录，避免写入较早 date 的补记把别的记录挤掉。
+            val trimmed = data.copy(records = data.records.sortedBy { it.doneAt }.takeLast(MAX_RECORDS))
+            val ok = sp.edit().putString(KEY_DATA, json.encodeToString(AppData.serializer(), trimmed)).commit()
+            if (!ok) throw IllegalStateException("记录保存失败，请重试")
             _data.value = trimmed
         }
     }
 
-    // ---------- 药品 ----------
+    // ---------- 药品库 ----------
     fun addMedicine(context: Context, name: String, kind: MedKind, dose: String, note: String = ""): Medicine {
-        val med = Medicine(
-            id = "m_" + UUID.randomUUID().toString().take(8),
-            name = name.trim(),
-            kind = kind,
-            dose = dose.trim(),
-            note = note.trim()
-        )
-        val d = load(context)
-        save(context, d.copy(medicines = d.medicines + med))
+        val med = Medicine("m_" + UUID.randomUUID().toString().take(8), name.trim(), kind, dose.trim(), note.trim())
+        synchronized(lock) {
+            val d = load(context)
+            save(context, d.copy(medicines = d.medicines + med))
+        }
         return med
     }
 
     fun updateMedicine(context: Context, med: Medicine) {
-        val d = load(context)
-        save(context, d.copy(medicines = d.medicines.map { if (it.id == med.id) med else it }))
+        synchronized(lock) {
+            val d = load(context)
+            save(context, d.copy(medicines = d.medicines.map { if (it.id == med.id) med else it }))
+        }
     }
 
+    /** 删除药品库项目只解除时段里的引用，不改历史快照。 */
     fun deleteMedicine(context: Context, id: String) {
-        val d = load(context)
-        save(
-            context,
-            d.copy(
-                medicines = d.medicines.filterNot { it.id == id },
-                slots = d.slots.map { if (it.defaultMedId == id) it.copy(defaultMedId = null) else it }
-            )
-        )
+        synchronized(lock) {
+            val d = load(context)
+            val slots = d.slots.map { s ->
+                if (s.doses.none { it.medId == id }) s else {
+                    val remaining = s.prescription.filterNot { it.medId == id }
+                    s.copy(
+                        prescription = remaining,
+                        defaultMedId = if (s.defaultMedId == id) remaining.firstOrNull()?.medId else s.defaultMedId
+                    )
+                }
+            }
+            save(context, d.copy(medicines = d.medicines.filterNot { it.id == id }, slots = slots))
+        }
     }
 
-    // ---------- 时段 ----------
+    // ---------- 时段 + 多药药单 ----------
+    private fun checkedSlot(d: AppData, slot: DoseSlot, originalId: String?): DoseSlot {
+        val normalized = slot.copy(
+            name = slot.name.trim(),
+            prescription = slot.prescription.map { it.copy(medId = it.medId.trim(), dose = it.dose.trim()) },
+            defaultMedId = slot.prescription.firstOrNull()?.medId
+        )
+        TimeLogic.validateSlot(normalized.name, normalized.startMin, normalized.endMin, normalized.doses, d.medicines, d.slots, originalId)?.let { error(it) }
+        return normalized
+    }
+
     fun updateSlot(context: Context, slot: DoseSlot) {
-        val d = load(context)
-        save(context, d.copy(slots = d.slots.map { if (it.id == slot.id) slot else it }))
+        synchronized(lock) {
+            val d = load(context)
+            val checked = checkedSlot(d, slot, slot.id)
+            save(context, d.copy(slots = d.slots.map { if (it.id == slot.id) checked else it }))
+        }
     }
 
     fun addSlot(context: Context, slot: DoseSlot) {
-        val d = load(context)
-        save(context, d.copy(slots = d.slots + slot))
+        synchronized(lock) {
+            val d = load(context)
+            val checked = checkedSlot(d, slot, null)
+            save(context, d.copy(slots = d.slots + checked))
+        }
     }
 
     fun deleteSlot(context: Context, id: String) {
-        val d = load(context)
-        save(context, d.copy(slots = d.slots.filterNot { it.id == id }))
+        synchronized(lock) {
+            val d = load(context)
+            save(context, d.copy(slots = d.slots.filterNot { it.id == id }))
+        }
     }
 
-    // ---------- 打卡 ----------
-    /** 返回写入的记录；如果该时段这天已经打过卡，返回已存在的记录（不重复写）。 */
+    // ---------- 服药记录 ----------
+    /** 新记录快照整份药单；相同归属日同时段已有记录时返回原记录，绝不重复、也不自动写入。 */
     fun checkIn(
         context: Context,
         date: String,
         slot: DoseSlot,
-        med: Medicine?,
         note: String = "",
         evidenceKind: String = EvidenceKind.NONE.name,
         evidenceFile: String = ""
     ): CheckIn {
-        val d = load(context)
-        val existing = d.records.firstOrNull { it.date == date && it.slotId == slot.id }
-        if (existing != null) return existing
-        // 补打卡判定：今天该时段已结束（nowMin >= endMin）→ late=true
-        val isLate = TimeLogic.isToday(date) && TimeLogic.todayMin() >= slot.endMin
-        val record = CheckIn(
-            id = "c_" + UUID.randomUUID().toString().take(8),
-            late = isLate,
-            date = date,
-            slotId = slot.id,
-            slotName = slot.name,
-            medId = med?.id,
-            medName = med?.name ?: slot.name,
-            medDose = med?.dose ?: "",
-            medKind = med?.kind ?: MedKind.PILL,
-            doneAt = System.currentTimeMillis(),
-            note = note,
-            evidenceKind = evidenceKind,
-            evidenceFile = evidenceFile,
-            evidenceAt = if (evidenceKind == EvidenceKind.NONE.name) 0 else System.currentTimeMillis()
-        )
-        save(context, d.copy(records = d.records + record))
-        EvidenceStore.cleanup(context, d.evidenceDays)
-        return record
+        synchronized(lock) {
+            val d = load(context)
+            val existing = d.records.firstOrNull { it.date == date && it.slotId == slot.id }
+            if (existing != null) return existing
+            val now = System.currentTimeMillis()
+            val isLate = now >= TimeLogic.endOf(LocalDate.parse(date), slot)
+            val medById = d.medicines.associateBy { it.id }
+            val snapshot = slot.doses.mapNotNull { item ->
+                medById[item.medId]?.let { RecordedMedicine(it.id, it.name, item.dose.ifBlank { it.dose }, it.kind) }
+            }
+            val record = CheckIn(
+                id = "c_" + UUID.randomUUID().toString().take(8),
+                late = isLate,
+                date = date,
+                slotId = slot.id,
+                slotName = slot.name,
+                medId = snapshot.firstOrNull()?.medId,
+                medName = snapshot.joinToString("、") { it.name },
+                medDose = snapshot.joinToString("、") { it.dose },
+                medKind = if (snapshot.any { it.kind == MedKind.INJECTION }) MedKind.INJECTION else MedKind.PILL,
+                doneAt = now,
+                note = note.trim(),
+                evidenceKind = evidenceKind,
+                evidenceFile = evidenceFile,
+                evidenceAt = if (evidenceKind == EvidenceKind.NONE.name) 0 else now,
+                medicines = snapshot
+            )
+            save(context, d.copy(records = d.records + record))
+            EvidenceStore.cleanup(context, d.evidenceDays)
+            return record
+        }
     }
 
-    fun findRecord(context: Context, date: String, slotId: String): CheckIn? {
-        return load(context).records.firstOrNull { it.date == date && it.slotId == slotId }
+    /** 取消某次误记录的服药，恢复未服状态；仅删除此记录独占的照片。 */
+    fun cancelCheckIn(context: Context, recordId: String): Boolean {
+        synchronized(lock) {
+            val d = load(context)
+            val rec = d.records.firstOrNull { it.id == recordId } ?: return false
+            val remaining = d.records.filterNot { it.id == recordId }
+            save(context, d.copy(records = remaining))
+            // 落盘成功后再删除独占照片，避免存储失败时留下“记录还在、照片已删”的状态。
+            if (rec.evidenceFile.isNotBlank() && remaining.none { it.evidenceFile == rec.evidenceFile } && rec.evidenceKind == EvidenceKind.PHOTO.name) {
+                EvidenceStore.delete(context, rec.evidenceFile)
+            }
+            return true
+        }
     }
+
+    fun findRecord(context: Context, date: String, slotId: String): CheckIn? =
+        load(context).records.firstOrNull { it.date == date && it.slotId == slotId }
 
     fun lastRecord(context: Context): CheckIn? = load(context).records.maxByOrNull { it.doneAt }
 
-    // ---------- 设置 ----------
+    // ---------- 设置 / 备份 ----------
     fun updateSettings(context: Context, transform: (AppData) -> AppData) {
-        save(context, transform(load(context)))
+        synchronized(lock) {
+            val d = transform(load(context))
+            val before = load(context).evidenceDays
+            save(context, d)
+            if (d.evidenceDays != before) EvidenceStore.cleanup(context, d.evidenceDays)
+        }
     }
 
-    /** 清空所有打卡记录（保留药品和时段设置），并删除所有佐证文件 */
     fun clearRecords(context: Context) {
-        val d = load(context)
-        d.records.forEach { if (it.evidenceFile.isNotBlank()) EvidenceStore.delete(context, it.evidenceFile) }
-        save(context, d.copy(records = emptyList()))
+        synchronized(lock) {
+            val d = load(context)
+            d.records.forEach { if (it.evidenceFile.isNotBlank()) EvidenceStore.delete(context, it.evidenceFile) }
+            save(context, d.copy(records = emptyList()))
+        }
     }
 
-    /** 导出全部数据为 JSON 字符串（备份/迁移用） */
-    fun exportJson(context: Context): String {
-        return json.encodeToString(AppData.serializer(), load(context))
-    }
+    fun exportJson(context: Context): String = json.encodeToString(AppData.serializer(), load(context))
 
-    fun importJson(context: Context, raw: String): Boolean {
-        return runCatching {
-            val parsed = json.decodeFromString(AppData.serializer(), raw)
-            save(context, parsed)
-            true
-        }.getOrDefault(false)
-    }
+    fun importJson(context: Context, raw: String): Boolean = runCatching {
+        val parsed = json.decodeFromString(AppData.serializer(), raw)
+        synchronized(lock) { save(context, parsed) }
+        true
+    }.getOrDefault(false)
 }

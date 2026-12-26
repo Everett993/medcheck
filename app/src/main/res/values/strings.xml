@@ -1,26 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_label">药记 · 用药打卡卡片</string>
-    <string name="widget_desc">药记桌面小组件：按时间排今天各时段，已打卡显示绿色，到点一组显示黄色，点一行打开药记</string>
+    <string name="widget_label">药记 · 用药提醒卡片</string>
+    <string name="widget_desc">药记桌面小组件：按时间显示今天各时段的用药安排与记录，点任意一行打开药记</string>
     <string name="widget_status_preview">今日 1/4</string>
     <string name="widget_preview_row1">二甲双胍 · 1 片</string>
     <string name="widget_preview_row2">甘精胰岛素 · 10 单位</string>
-    <string name="widget_empty">今天没有要吃的药</string>
+    <string name="widget_empty">今天没有用药安排</string>
     <string name="widget_add">点击添加药品</string>
-    <string name="widget_done">已打卡</string>
-    <string name="widget_undo">撤销</string>
+    <string name="widget_done">已服用</string>
+    <string name="widget_undo">取消记录</string>
     <string name="widget_status_done">今日已完成</string>
     <string name="widget_status_pending">共 %1$d 项，已完成 %2$d 项</string>
-    <string name="notif_channel_name">吃药提醒</string>
-    <string name="notif_channel_desc">按时提醒吃药打针，可直接在通知栏打卡</string>
-    <string name="notif_channel_done_name">打卡回执</string>
-    <string name="notif_channel_done_desc">打卡后的“已打卡 / 撤销”提示</string>
-    <string name="notif_dose_title">该吃药了：%1$s</string>
+    <string name="notif_channel_name">用药提醒</string>
+    <string name="notif_channel_desc">按时提醒服药或注射；在确认页记录后才算完成</string>
+    <string name="notif_channel_done_name">服药记录</string>
+    <string name="notif_channel_done_desc">保存服药记录后的确认提示</string>
+    <string name="notif_dose_title">需要服药：%1$s</string>
     <string name="notif_dose_text">%1$s · %2$s · %3$s</string>
     <string name="notif_dose_text_plain">%1$s · %2$s</string>
-    <string name="notif_checkin">打卡</string>
-    <string name="notif_done_title">已打卡：%1$s</string>
+    <string name="notif_checkin">去记录</string>
+    <string name="notif_done_title">已记录：%1$s</string>
     <string name="notif_done_text">%1$s</string>
-    <string name="overdue_min">已超时 %1$d 分钟</string>
-    <string name="overdue_hour">已超时 %1$d 小时 %2$d 分钟</string>
+    <string name="overdue_min">已超过建议时间 %1$d 分钟</string>
+    <string name="overdue_hour">已超过建议时间 %1$d 小时 %2$d 分钟</string>
 </resources>

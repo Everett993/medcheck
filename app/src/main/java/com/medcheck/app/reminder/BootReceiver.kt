@@ -7,7 +7,7 @@ import com.medcheck.app.data.MedRepository
 import com.medcheck.app.data.TimeLogic
 import com.medcheck.app.widget.WidgetUpdater
 
-/** 开机 / 更新后恢复闹钟；如果当前有未打卡时段，立刻刷新通知。 */
+/** 开机 / 更新后恢复闹钟；如果当前有未记录时段，立刻刷新通知。 */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
