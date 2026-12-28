@@ -295,7 +295,7 @@ fun SettingsTab(data: AppData) {
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
-                Text(if (data.motionSwitches) "绿色表示已开启。滑动时按档位调整卡片层次与深度，抬手回弹；实际震感取决于系统触感设置和减少动态效果。" else "已关闭滚轮倾斜和抬手回弹，仅保留清晰翻页。", fontSize = 13.sp, color = Color(0xFF3A624F), lineHeight = 20.sp)
+                Text(if (data.motionSwitches) "绿色表示已开启。滑动时按档位调整日期滚轮的透视与深度，松手回弹；时间流卡片保持平稳。实际震感取决于系统触感设置和减少动态效果。" else "已关闭日期滚轮的倾斜和松手回弹，时间流卡片保持平稳。", fontSize = 13.sp, color = Color(0xFF3A624F), lineHeight = 20.sp)
             }
         }
 

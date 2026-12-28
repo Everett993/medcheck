@@ -1,7 +1,5 @@
 package com.medcheck.app.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -10,34 +8,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +41,7 @@ import com.medcheck.app.data.CalendarLogic
 import com.medcheck.app.data.DayMark
 import java.time.LocalDate
 import kotlin.math.abs
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 @Composable
@@ -66,25 +55,27 @@ internal fun DateReelStrip(
     onPick: (LocalDate) -> Unit,
 ) {
     val view = LocalView.current
-    val haptic = LocalHapticFeedback.current
     val tactile = rememberTactileEnabled()
     val density = LocalDensity.current
-    val pitch = with(density) { 58.dp.roundToPx() }
+    val pitch = with(density) { 61.dp.roundToPx() }
     val strip = rememberDateReel(stripDays.indexOf(today), stripDays.size) {}
     val latestOnPick by rememberUpdatedState(onPick)
     strip.pitch = pitch
+    strip.reducedMotion = reducedMotion
+    strip.motionScale = if (data.motionSwitches) motionScale else 0.5f
     strip.onSelect = { i -> if (i in stripDays.indices) {
-        // Publish the settled selection only; the lilac lens already follows `strip.selected` continuously.
+        // Publish the settled selection only; the lilac lens follows the live dragged position between stops.
         latestOnPick(stripDays[i])
     } }
     strip.onTick = { tactileTick(view, tactile) }
-    val days = remember(stripDays, data, today) { stripDays.map { it to CalendarLogic.mark(data, it, today) } }
+    // The spring, or a system accessibility tap, ends on the exact calendar day selected by `strip`.
     val textMeasurer = rememberTextMeasurer()
     val scale = if (data.motionSwitches) motionScale else 0.5f
     val weekNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    val days = remember(stripDays, data, today) { stripDays.map { it to CalendarLogic.mark(data, it, today) } }
     Box(
-        Modifier.fillMaxWidth().height(72.dp)
-            .pointerInput(strip, reducedMotion) {
+        Modifier.fillMaxWidth().height(79.dp)
+            .pointerInput(strip, reducedMotion, scale) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var stamp = down.uptimeMillis
@@ -109,19 +100,20 @@ internal fun DateReelStrip(
                         strip.velocity = .55f * strip.velocity + .45f * drag.x / ms * 1000f
                         stamp = now
                         lastMoveAt = now
-                        strip.snapTo(base, change.position.x - pressX)
+                        strip.snapTo(base, change.position.x - pressX, scale.coerceAtLeast(1f))
                         change.consume()
                     }
                     if (captured) {
                         // Holding a tile steady before lifting releases with zero flick, so it settles nearest without a jump.
                         val still = android.os.SystemClock.uptimeMillis() - lastMoveAt > 70
+                        if (strip.position.floatValue != round(strip.position.floatValue)) tactileTick(view, tactile)
                         strip.release(if (still) 0f else strip.velocity)
                     } else {
                         // A stationary tap on any visible adjacent tile rolls there; drags never reach this branch.
                         val steps = ((down.position.x - size.width / 2f) / strip.pitch).roundToInt()
                         val target = (strip.selected + steps).coerceIn(0, stripDays.lastIndex)
                         tactileTick(view, tactile)
-                        if (target != strip.selected) strip.glide(target, reducedMotion)
+                        if (target != strip.selected) strip.glide(target, reducedMotion, scale)
                     }
                 }
             }
@@ -132,57 +124,92 @@ internal fun DateReelStrip(
                 selected = pickedDate == today
                 onClick(label = "选相邻日期") {
                     val next = (strip.selected + 1).takeIf { it < stripDays.size } ?: return@onClick false
-                    strip.glide(next, reducedMotion)
+                    strip.glide(next, reducedMotion, scale)
                     true
                 }
             }
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val tileW = 52.dp.toPx()
-            val tileH = 58.dp.toPx()
-            val gap = pitch - tileW
-            val pitchPx = tileW + gap
+            val tileW = 47.dp.toPx()
+            val tileH = 47.dp.toPx()
+            val pitchPx = pitch.toFloat()
             val middle = size.width / 2f
             val center = size.height / 2f
+            val corner = 12.5.dp.toPx()
             days.forEachIndexed { i, (date, mark) ->
+                // The lens follows the live dragged position instead of waiting for release.
                 val offset = i - strip.position.floatValue
                 val distance = abs(offset)
-                if (distance > 6.8f) return@forEachIndexed
-                // Exactly one tile carries the active lilac treatment, following the finger until it settles.
-                val selected = strip.selected == i
+                if (distance > 7.01f) return@forEachIndexed
+                val selected = distance < .5f
                 val x = middle + offset * pitchPx
-                // Perspective: cards recede toward both edges, with a subtle vertical roll and depth shadow.
-                val tilt = (distance.coerceAtMost(3f) / 3f)
+                // Same rolling geometry as the previous reel; only the tile surface and type are restored to the mockup.
+                val tilt = distance.coerceAtMost(3f) / 3f
                 val narrow = 1f - tilt * (.115f * scale)
                 val lift = (1f - tilt) * (3.dp.toPx() * scale)
-                val shade = (1f - distance * .13f).coerceIn(.50f, 1f)
+                val shade = (1f - distance * .025f).coerceIn(.90f, 1f)
                 val tileTop = center - tileH / 2f + lift
-                val corner = 15.dp.toPx()
-                // Draw the teardrop surface with a composed Canvas matrix, then details in the same space.
                 withTransform({ translate(left = x, top = tileTop) }) {
                     val left = -tileW * narrow / 2f
-                    val right = tileW * narrow / 2f
-                    val w = right - left
+                    val w = tileW * narrow
+                    val radius = CornerRadius(corner, corner)
                     if (selected) {
-                        // Two offset layers read as one frosted lilac slab, not a flat tab.
-                        drawRoundRect(color = Color(0xFF5B36A8).copy(alpha = .18f), topLeft = Offset(left, 5.dp.toPx()), size = androidx.compose.ui.geometry.Size(w, tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner))
-                        drawRoundRect(color = Color(0x409C8BF2), topLeft = Offset(left - 1.dp.toPx(), 2.dp.toPx()), size = androidx.compose.ui.geometry.Size(w + 2.dp.toPx(), tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner))
-                        drawRoundRect(brush = Brush.verticalGradient(listOf(Color(0xFFA696F4), Color(0xFF9A8AF0), Color(0xFF8A78E7))), topLeft = Offset(left, 0f), size = androidx.compose.ui.geometry.Size(w, tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner))
-                        drawRoundRect(brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = .38f), Color.Transparent), startY = 0f, endY = tileH * .58f), topLeft = Offset(left + 1.dp.toPx(), 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(w - 2.dp.toPx(), tileH * .57f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner))
-                        drawRoundRect(color = Color.White.copy(alpha = .58f), topLeft = Offset(left, 0f), size = androidx.compose.ui.geometry.Size(w, tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner), style = androidx.compose.ui.graphics.drawscope.Stroke(width = .8.dp.toPx()))
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                listOf(HomeSkin.ReelSelectedTop.copy(alpha = shade), HomeSkin.ReelSelectedBottom.copy(alpha = shade)),
+                                startY = 0f, endY = tileH
+                            ),
+                            topLeft = Offset(left, 0f), size = Size(w, tileH), cornerRadius = radius
+                        )
+                        // A very small soft highlight gives the lens volume; it never moves with scroll.
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(listOf(Color(0x24FFFFFF), Color.Transparent), startY = 1.dp.toPx(), endY = tileH * .58f),
+                            topLeft = Offset(left + 2.dp.toPx(), 1.2.dp.toPx()), size = Size((w - 4.dp.toPx()).coerceAtLeast(0f), tileH * .55f), cornerRadius = CornerRadius(corner - 1.dp.toPx(), corner - 1.dp.toPx())
+                        )
                     } else {
-                        // Soft drop shadow that shortens as the tile sits nearer the middle.
-                        drawRoundRect(color = Color(0xFF2C2A48).copy(alpha = (.085f * (1f - tilt)).coerceIn(.015f, .085f)), topLeft = Offset(left, 3.dp.toPx()), size = androidx.compose.ui.geometry.Size(w, tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner))
-                        drawRoundRect(brush = Brush.verticalGradient(listOf(Color(0xFFF2F1F8), Color(0xFFE9E7F2))), topLeft = Offset(left, 0f), size = androidx.compose.ui.geometry.Size(w, tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner))
-                        drawRoundRect(color = Color.White.copy(alpha = .8f), topLeft = Offset(left + 1.dp.toPx(), 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(w - 2.dp.toPx(), 1.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()))
-                        drawRoundRect(color = Color(0xFFDAD7E7).copy(alpha = .75f), topLeft = Offset(left, 0f), size = androidx.compose.ui.geometry.Size(w, tileH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner), style = androidx.compose.ui.graphics.drawscope.Stroke(width = .7.dp.toPx()))
+                        drawRoundRect(
+                            color = HomeSkin.ReelTile.copy(alpha = if (date == stripDays[stripDays.indexOf(today) + minOf(strip.selected + 1, stripDays.size - strip.selected - 1)]) shade else .38f * shade),
+                            topLeft = Offset(left, 0f), size = Size(w, tileH), cornerRadius = radius
+                        )
+                        if (date == stripDays[(stripDays.indexOf(today) + 1).coerceAtMost(stripDays.lastIndex)]) {
+                            drawRoundRect(
+                                color = HomeSkin.ReelTile.copy(alpha = shade),
+                                topLeft = Offset(left, 0f), size = Size(w, tileH), cornerRadius = radius
+                            )
+                        }
                     }
-                    val textColor = (if (selected) Color.White else Color(0xFF464257)).copy(alpha = shade)
-                    val result = textMeasurer.measure("${date.dayOfMonth}", TextStyle(fontSize = if (selected) 21.sp else 20.sp, fontWeight = FontWeight.Bold, color = textColor, letterSpacing = (-0.2).sp))
-                    drawText(result, topLeft = Offset(-result.size.width / 2f, center - result.size.height / 2f - 2.dp.toPx()))
-                    if (mark != DayMark.NONE) {
-                        val dot = when (mark) { DayMark.FULL -> Color(0xFF1A9A62); DayMark.INCOMPLETE -> Color(0xFFE97652); DayMark.NONE -> Color.Transparent }
-                        drawCircle(color = (if (selected) Color.White else dot).copy(alpha = shade), radius = 2.7.dp.toPx(), center = Offset(0f, tileH - 9.dp.toPx()))
+                    val dayLabel = weekNames[date.dayOfWeek.value - 1]
+                    val weekday = textMeasurer.measure(dayLabel, TextStyle(
+                        fontSize = 9.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, letterSpacing = .1.sp,
+                        color = if (selected) HomeSkin.ReelInk else HomeSkin.ReelWeekday,
+                        lineHeight = 13.sp
+                    ))
+                    val number = textMeasurer.measure("${date.dayOfMonth}", TextStyle(
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = if (selected) HomeSkin.ReelInk else HomeSkin.ReelNumber,
+                        lineHeight = 21.sp, letterSpacing = (-0.25).sp
+                    ))
+                    // Center the two lines as a group so the larger lens and quiet neighbours share a baseline rhythm.
+                    val groupHeight = weekday.size.height + number.size.height + 1.5.dp.toPx()
+                    val top = (tileH - groupHeight) / 2f + .6.dp.toPx()
+                    drawText(weekday, topLeft = Offset(-weekday.size.width / 2f, top))
+                    val numberTop = top + weekday.size.height + 1.5.dp.toPx()
+                    drawText(number, topLeft = Offset(-number.size.width / 2f, numberTop))
+                    val markY = numberTop + number.size.height + 4.dp.toPx()
+                    if (selected) {
+                        // Small pigment dot embedded in the selected lens; other marks use the quiet record colours.
+                        drawRoundRect(
+                            color = Color(0xFF9980E0),
+                            topLeft = Offset(-1.4.dp.toPx(), markY - 1.dp.toPx()), size = Size(2.8.dp.toPx(), 2.8.dp.toPx()),
+                            cornerRadius = CornerRadius(1.4.dp.toPx(), 1.4.dp.toPx())
+                        )
+                    } else {
+                        val markColor = when (mark) {
+                            DayMark.FULL -> Color(0xFF9282E3)
+                            DayMark.INCOMPLETE -> Color(0xFFB8B4C2)
+                            DayMark.NONE -> Color(0xFFC4C1CC)
+                        }
+                        drawCircle(color = markColor.copy(alpha = (.38f + .62f * shade)), radius = 1.7.dp.toPx(), center = Offset(0f, markY + .4.dp.toPx()))
                     }
                 }
             }
